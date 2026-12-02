@@ -5,6 +5,19 @@ const APP_NAMES = {
   agy: ["agy", "antigravity"],
 };
 
+const PROGRAM_KEYS = {
+  pi: "pi",
+  "claude-code": "claude",
+  claude: "claude",
+  codex: "codex",
+  agy: "antigravity",
+  antigravity: "antigravity",
+};
+
+export const CTX_WARN = 85;
+export const QUOTA_WARN = 15;
+export const AI_PROGRAM_KEYS = ["pi", "claude", "codex", "antigravity"];
+
 export function liveStatus(terminal, now = Date.now()) {
   try {
     const value = JSON.parse(terminal?.labels?.["herdr.session-details"] ?? terminal?.labels?.["pi.live-status"] ?? "null");
@@ -71,4 +84,60 @@ export function quotaStatus(status, now = Date.now()) {
     weeklyLeft: quota.weeklyResetAt != null && quota.weeklyResetAt <= now ? null : quota.weeklyLeft,
     resetCount: quota.firstResetExpiresAt != null && quota.firstResetExpiresAt <= now ? null : quota.resetCount,
   };
+}
+
+export function unconnectedClient(terminal, program) {
+  if (!terminal || terminal.state === "finished") return null;
+  const rawApp = terminal.report?.app ?? terminal.status?.app;
+  if (rawApp) return PROGRAM_KEYS[rawApp] ?? null;
+  return PROGRAM_KEYS[program?.key] ?? null;
+}
+
+export function clientKey(key) {
+  return PROGRAM_KEYS[key] ?? key ?? null;
+}
+
+export function resetLabel(time, now = Date.now()) {
+  if (!Number.isFinite(time) || time <= now) return "";
+  if (time - now < 24 * 3600 * 1000) {
+    const date = new Date(time);
+    const pad = n => String(n).padStart(2, "0");
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+  return shortDate(time, now);
+}
+
+export function estimateLeftWidth({ machine = "This computer", branch = "", agentCount = 0, needsCount = 0 } = {}) {
+  const machineShown = String(machine).slice(0, 24);
+  const branchShown = String(branch).slice(0, 24);
+  const agentsText = `${agentCount} ${agentCount === 1 ? "agent" : "agents"}`;
+  const needsText = needsCount > 0 ? `· ${needsCount} ${needsCount === 1 ? "needs" : "need"} you` : "";
+  return 14
+    + 19 + machineShown.length * 5.8
+    + (branchShown ? 35 + branchShown.length * 5.8 : 0)
+    + 28 + agentsText.length * 5.8
+    + (needsText ? 6 + needsText.length * 5.8 : 0);
+}
+
+export function footerTier(barWidth, leftWidth) {
+  const avail = barWidth - leftWidth - 135;
+  if (avail >= 440) return "full";
+  if (avail >= 340) return "compact";
+  if (avail >= 180) return "metrics";
+  const compactAvail = barWidth - leftWidth - 60;
+  return compactAvail >= 105 ? "minimal" : "none";
+}
+
+export function lowestQuotaKey(quota, supported) {
+  const hasSession = Boolean(supported?.session);
+  const hasWeekly = Boolean(supported?.weekly);
+  if (!hasSession && !hasWeekly) return null;
+  if (!hasSession) return "weekly";
+  if (!hasWeekly) return "session";
+  const s = percent(quota?.sessionLeft);
+  const w = percent(quota?.weeklyLeft);
+  if (s !== null && w !== null) return s <= w ? "session" : "weekly";
+  if (s !== null) return "session";
+  if (w !== null) return "weekly";
+  return "session";
 }

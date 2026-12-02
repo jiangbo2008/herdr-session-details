@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { readFile } from "node:fs/promises";
-import { liveStatus, percent, quotaStatus, dateTime, shortDate, resetSummary, capabilities } from "../mods/session-details/status.js";
+import {
+  liveStatus, percent, dateTime, shortDate, quotaStatus, resetSummary, capabilities,
+  unconnectedClient, clientKey, resetLabel, estimateLeftWidth, footerTier, lowestQuotaKey,
+} from "../mods/session-details/status.js";
 
 const now = new Date(2026, 9, 31, 12).getTime();
 const snapshot = { version: 1, pid: 123, updatedAt: now, model: { name: "Test" } };
@@ -73,14 +76,18 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     } });
     return builder;
   }
-  let value, app, program, footer = false;
+  let value, app, program, terminalState, footer = false, space = null, agentList = [], keyList = [];
   const dependencies = {
     "gpui-kit": { View: class {}, div: element, svg: element, image: element },
     "gpui-base": { h_flex: element, v_flex: element },
-    "./status.js": { liveStatus, percent, dateTime, quotaStatus, resetSummary, capabilities },
-    herdr: { focused: () => ({ terminal: "t1" }), panes: () => [], spaces: () => [],
-      terminals: () => [{ address: "t1", ...(app ? { status: { app } } : {}), program, foreground: { pid: 123 }, labels: { "herdr.session-details": JSON.stringify(value) } }],
-      props: () => ({ footer }), theme: () => ({}), settings: () => ({}), shared: () => null, window: () => ({}), run() {} },
+    "./status.js": {
+      CTX_WARN: 85, QUOTA_WARN: 15, liveStatus, percent, dateTime, quotaStatus, resetSummary, capabilities,
+      unconnectedClient, clientKey, resetLabel, estimateLeftWidth, footerTier, lowestQuotaKey,
+    },
+    herdr: { focused: () => ({ terminal: "t1" }), panes: () => [], spaces: () => (space ? [space] : []),
+      agents: () => agentList, keys: () => keyList,
+      terminals: () => [{ address: "t1", ...(app ? { status: { app } } : {}), program, foreground: { pid: 123 }, ...(terminalState ? { state: terminalState } : {}), labels: { "herdr.session-details": JSON.stringify(value) } }],
+      props: () => ({ footer }), theme: () => ({ border: "#d", dim: "#9", muted: "#6", blocked: "#c" }), settings: () => ({}), shared: () => null, window: () => ({ platform: "macos" }), run() {} },
   };
   const mod = new vm.SourceTextModule(await readFile(new URL("../mods/session-details/main.js", import.meta.url), "utf8"));
   await mod.link(name => new vm.SyntheticModule(Object.keys(dependencies[name]), function () {
@@ -88,7 +95,9 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
   }));
   await mod.evaluate();
   const view = new mod.namespace.default();
-  view.init({}, { timer: { every() {} } });
+  let timerRegistered = false;
+  view.init({}, { timer: { every() { timerRegistered = true; } } });
+  assert.equal(timerRegistered, true);
   const nodes = node => typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
   const text = node => typeof node === "string" ? [node] : node.children.flatMap(text);
   for (const [supported, left, expired, expected] of [[true, 25, false, "25%"], [true, null, false, "—"], [true, 0, false, "0%"], [true, 25, true, "—"], [false, 25, false, null], [undefined, 25, false, null]]) {
@@ -117,10 +126,129 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
   value = null;
   program = { key: "antigravity", name: "Antigravity" };
   assert.ok(text(view.render()).includes("connect the antigravity status line."));
+
+  // Footer mode shares workspace-status left group, inline session metrics, alerts, and narrow tiers.
   app = undefined;
   program = undefined;
   footer = true;
-  const rendered = view.render();
-  assert.ok(text(rendered).includes("this computer"));
-  assert.ok(!text(rendered).includes("5h\nremaining"));
+  let footerTimer = false;
+  const footerView = new mod.namespace.default();
+  footerView.init({}, { timer: { every() { footerTimer = true; } } });
+  assert.equal(footerTimer, true, "footer mode also keeps the 15s refresh timer active");
+
+  space = { active: true, machine: "bwgdc2", branch: "main" };
+  agentList = [...Array.from({ length: 14 }, () => ({ status: "idle" })), { status: "blocked" }, { status: "blocked" }];
+  keyList = [{ section: "global", action: "app.palette", keys: "cmd-shift-p" }];
+
+  // 1. Plain shell hides session group while keeping fixed 3-child / 2-child slot structure.
+  value = null;
+  const shellFooter = footerView.render();
+  assert.equal(shellFooter.children.length, 3);
+  assert.deepEqual(shellFooter.children[2].styles.id, ["footer-right"]);
+  assert.equal(shellFooter.children[2].children.length, 2);
+  assert.deepEqual(shellFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+  assert.equal(shellFooter.children[2].children[0].children.length, 0);
+  assert.deepEqual(shellFooter.children[2].children[1].styles.id, ["palette"]);
+  const shellText = text(shellFooter);
+  assert.ok(shellText.includes("bwgdc2"));
+  assert.ok(shellText.includes("main"));
+  assert.ok(shellText.includes("16 agents"));
+  assert.ok(shellText.includes("· 2 need you"));
+  assert.ok(shellText.includes("⌘⇧P  commands"));
+  assert.ok(!shellText.includes("not connected"));
+
+  // 2. Unconnected remote AI terminal shows dim '<client> · not connected' and keeps the same 2-child right slot.
+  program = { key: "antigravity", name: "Antigravity" };
+  const unconnFooter = footerView.render();
+  assert.equal(unconnFooter.children.length, 3);
+  assert.equal(unconnFooter.children[2].children.length, 2);
+  assert.deepEqual(unconnFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+  assert.deepEqual(unconnFooter.children[2].children[1].styles.id, ["palette"]);
+  assert.ok(text(unconnFooter).includes("antigravity · not connected"));
+  assert.ok(nodes(unconnFooter).some(n => n.styles.tooltip?.[0]?.includes("install the adapter on bwgdc2.")));
+
+  // 3. Codex warning renders amber metrics with reset time, while '2 resets' stays muted.
+  program = undefined;
+  const resetAt = new Date(2026, 9, 31, 18, 40).getTime();
+  const origNow = Date.now;
+  Date.now = () => new Date(2026, 9, 31, 15, 0).getTime();
+  try {
+    value = {
+      version: 2, client: "codex", pid: 123, updatedAt: Date.now(),
+      model: { id: "gpt-6.2-sol", name: "gpt-6.2-sol" }, effort: "xhigh", contextPercent: 88,
+      capabilities: { session: true, weekly: true, resetCredits: true },
+      quota: { fetchedAt: Date.now(), sessionLeft: 12, sessionResetAt: resetAt, weeklyLeft: 64, weeklyResetAt: Date.now() + 5 * 86400000, resetCount: 2 },
+    };
+    const warnFooter = footerView.render();
+    assert.equal(warnFooter.children.length, 3);
+    assert.equal(warnFooter.children[2].children.length, 2);
+    assert.deepEqual(warnFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+    assert.deepEqual(warnFooter.children[2].children[1].styles.id, ["palette"]);
+    const warnText = text(warnFooter);
+    assert.ok(warnText.includes("gpt-6.2-sol"));
+    assert.ok(warnText.includes("88%"));
+    assert.ok(warnText.includes("12% → 18:40"));
+    assert.ok(warnText.includes("64%"));
+    assert.ok(warnText.includes("left"));
+    assert.ok(warnText.includes("2 resets"));
+    const resetsNode = nodes(warnFooter).find(n => n.children.includes("2 resets"));
+    assert.deepEqual(resetsNode.styles.text_color, ["#6"]);
+    const modelNode = nodes(warnFooter).find(n => n.children.includes("gpt-6.2-sol"));
+    assert.deepEqual(modelNode.styles.flex_shrink, [1]);
+
+    // Missing model name does not inject literal "session details" into the footer.
+    value = { ...value, model: null };
+    const noModelText = text(footerView.render());
+    assert.ok(!noModelText.includes("session details"));
+
+    // Narrow 560px with '2 needs you' degrades to minimal tier without model/left/wk.
+    keyList = [];
+    warnFooter.styles.on_size_change[0]({ width: 560 }, { notify() {} });
+    const narrowUnbound = text(footerView.render());
+    assert.ok(narrowUnbound.includes("commands"), "unbound compact hint falls back to 'commands', not fake ⌘");
+    keyList = [{ section: "global", action: "app.palette", keys: "cmd-shift-p" }];
+    const narrowText = text(footerView.render());
+    assert.ok(!narrowText.includes("gpt-6.2-sol"));
+    assert.ok(narrowText.includes("88%"));
+    assert.ok(narrowText.includes("12%"));
+    assert.ok(!narrowText.includes("64%"));
+    assert.ok(!narrowText.includes("2 resets"));
+    assert.ok(narrowText.includes("⌘⇧P"));
+  } finally {
+    Date.now = origNow;
+  }
+});
+
+test("footer helpers distinguish reset formatting, AI clients, lowest quota and width tiers", () => {
+  const base = new Date(2026, 11, 2, 15, 0).getTime();
+  assert.equal(resetLabel(base + 3 * 3600000, base), "18:00");
+  assert.equal(resetLabel(base + 48 * 3600000, base), "dec 4");
+  assert.equal(resetLabel(base - 1000, base), "");
+  assert.equal(resetLabel(null, base), "");
+
+  assert.equal(unconnectedClient({ state: "live" }, { key: "antigravity" }), "antigravity");
+  assert.equal(unconnectedClient({ state: "finished", status: { app: "codex" } }, { key: "codex" }), null);
+  assert.equal(unconnectedClient({ state: "live", status: { app: "bash" } }, { key: "codex" }), null);
+  assert.equal(unconnectedClient({ status: { app: "agy" } }, null), "antigravity");
+  assert.equal(unconnectedClient({ status: { app: "bash" } }, { key: "bash" }), null);
+
+  assert.equal(lowestQuotaKey({ sessionLeft: 12, weeklyLeft: 64 }, { session: true, weekly: true }), "session");
+  assert.equal(lowestQuotaKey({ sessionLeft: null, weeklyLeft: 98 }, { session: true, weekly: true }), "weekly");
+  assert.equal(lowestQuotaKey({ sessionLeft: 50, weeklyLeft: 80 }, { session: false, weekly: true }), "weekly");
+
+  const leftDefault = estimateLeftWidth({ machine: "bwgdc2", branch: "main", agentCount: 16, needsCount: 0 });
+  const leftNeeds = estimateLeftWidth({ machine: "bwgdc2", branch: "main", agentCount: 16, needsCount: 2 });
+  const macLeftIdle = estimateLeftWidth({ machine: "This computer", branch: "main", agentCount: 3, needsCount: 0 });
+  const macLeftBlocked = estimateLeftWidth({ machine: "This computer", branch: "main", agentCount: 4, needsCount: 1 });
+  assert.equal(footerTier(1000, leftDefault), "full");
+  assert.equal(footerTier(1000, leftNeeds), "full");
+  assert.equal(footerTier(1000, macLeftBlocked), "full");
+  assert.equal(footerTier(760, macLeftIdle), "compact");
+  assert.equal(footerTier(820, leftNeeds), "compact");
+  assert.equal(footerTier(660, leftDefault), "metrics");
+  assert.equal(footerTier(700, macLeftIdle), "metrics");
+  assert.equal(footerTier(560, macLeftBlocked), "minimal");
+  assert.equal(footerTier(560, leftNeeds), "minimal");
+  assert.equal(footerTier(440, macLeftBlocked), "none");
+  assert.equal(footerTier(440, leftNeeds), "none");
 });

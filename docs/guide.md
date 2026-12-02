@@ -29,7 +29,7 @@ The installer doesn't rearrange your window. Clone your layout before editing it
 }
 ```
 
-Optional: use the same mod with `"props": {"footer": true}` for a machine/branch footer without an agent count. Existing `session-details` blocks keep working. The panel follows your terminal font and theme.
+Optional: replace the bottom `workspace-status` block (`"id": "status"`, `"size": { "px": 28 }`) with `"props": {"footer": true}` to show machine, branch, agent count, attention indicator (`needs you`), inline focused-session details (model, effort, `ctx`, `5h`/`wk` remaining), and the dynamic command palette hint in the `28 px` status bar without spending extra sidebar or vertical space. Existing `session-details` sidebar blocks keep working. The panel follows your terminal font and theme.
 
 ## Data and refresh
 
