@@ -125,9 +125,7 @@ export function footerTier(barWidth, leftWidth) {
   if (avail >= 360) return "compact";
   if (avail >= 200) return "metrics";
   const compactAvail = barWidth - leftWidth - 62;
-  if (compactAvail >= 110) return "minimal";
-  if (compactAvail >= 55) return "ctx-only";
-  return "none";
+  return compactAvail >= 110 ? "minimal" : "none";
 }
 
 export function lowestQuotaKey(quota, supported) {

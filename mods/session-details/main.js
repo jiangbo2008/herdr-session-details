@@ -25,7 +25,7 @@ export default class SessionDetails extends View {
     const b = (keys() ?? []).find(k => k.section === "global" && k.action === "app.palette");
     const parts = b?.keys ? (b.keys === "-" ? ["-"] : b.keys.endsWith("--") ? [...b.keys.slice(0, -2).split("-"), "-"] : b.keys.split("-")) : undefined;
     const key = parts && parts.map(p => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
-    if (compact) return key || (mac ? "⌘" : "cmd");
+    if (compact) return key || "commands";
     return key ? `${key}  commands` : "commands";
   }
 
@@ -85,7 +85,7 @@ export default class SessionDetails extends View {
         needsCount: needs,
       });
       const tier = footerTier(this.width, leftWidth);
-      const compactBar = tier === "minimal" || tier === "ctx-only" || tier === "none";
+      const compactBar = tier === "minimal" || tier === "none";
       const label = (icon, text) => h_flex().gap(6).items_center()
         .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none())
         .child(div().min_w(0).max_w(170).truncate().child(text));
@@ -104,7 +104,7 @@ export default class SessionDetails extends View {
       const wkExtra = supported.resetCredits && Number.isInteger(quota?.resetCount) ? resetsTooltip : "";
       const wkTooltip = [wkVal === null ? "weekly remaining: unavailable" : `weekly remaining: ${wkVal.toFixed(1)}%`, weeklyReset, reported, wkExtra].filter(Boolean).join(". ");
 
-      const showModel = tier === "full" || tier === "compact";
+      const showModel = (tier === "full" || tier === "compact") && Boolean(status?.model?.name);
       const showEffort = tier === "full" && Boolean(effort);
       const showLeft = tier === "full";
       const showResetTime = tier === "full";
@@ -137,9 +137,9 @@ export default class SessionDetails extends View {
             .child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
             .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`)))))
         .child(div().flex_1().min_w(0))
-        .when(Boolean(status) && tier !== "none", el => el.child(h_flex().flex_none().gap(compactBar ? 10 : 13).items_center()
-          .when(showModel, m => m.child(div().min_w(0).max_w(150).truncate().text_size(11.8).text_color(t.muted)
-            .tooltip(status?.model?.id ?? "session details").child((status?.model?.name ?? program?.name ?? "session details").toLowerCase())))
+        .when(Boolean(status) && tier !== "none", el => el.child(h_flex().min_w(0).flex_shrink(1).gap(compactBar ? 10 : 13).items_center()
+          .when(showModel, m => m.child(div().min_w(0).max_w(150).flex_shrink(1).truncate().text_size(11.8).text_color(t.muted)
+            .tooltip(status?.model?.id ?? status.model.name).child(status.model.name.toLowerCase())))
           .when(showEffort, m => m.child(div().flex_none().text_size(11.5).text_color(t.dim)
             .tooltip(`reasoning effort: ${effort}`).accessibility_label(`reasoning effort: ${effort}`).child(effort)))
           .child(this.footerMetric("ctx", status?.contextPercent, { warn: ctxWarn, tooltip: ctxTooltip, font }))
@@ -153,7 +153,7 @@ export default class SessionDetails extends View {
             .tooltip([resetsTooltip, reported].filter(Boolean).join(". "))
             .accessibility_label(resetsTooltip)
             .child(`${quota.resetCount} ${quota.resetCount === 1 ? "reset" : "resets"}`)))))
-        .when(!status && Boolean(unconnKey) && !compactBar, el => el.child(div().flex_none().text_size(11.8).text_color(t.dim)
+        .when(!status && Boolean(unconnKey) && !compactBar, el => el.child(div().min_w(0).flex_shrink(1).truncate().text_size(11.8).text_color(t.dim)
           .tooltip(`${unconnKey} · not connected — ${footerHelp}`)
           .accessibility_label(`${unconnKey} not connected. ${footerHelp}`)
           .child(`${unconnKey} · not connected`)))

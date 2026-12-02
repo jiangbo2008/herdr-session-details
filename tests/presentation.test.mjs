@@ -179,9 +179,20 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(warnText.includes("2 resets"));
     const resetsNode = nodes(warnFooter).find(n => n.children.includes("2 resets"));
     assert.deepEqual(resetsNode.styles.text_color, ["#6"]);
+    const modelNode = nodes(warnFooter).find(n => n.children.includes("gpt-6.2-sol"));
+    assert.deepEqual(modelNode.styles.flex_shrink, [1]);
+
+    // Missing model name does not inject literal "session details" into the footer.
+    value = { ...value, model: null };
+    const noModelText = text(footerView.render());
+    assert.ok(!noModelText.includes("session details"));
 
     // Narrow 560px with '2 needs you' degrades to minimal tier without model/left/wk.
+    keyList = [];
     warnFooter.styles.on_size_change[0]({ width: 560 }, { notify() {} });
+    const narrowUnbound = text(footerView.render());
+    assert.ok(narrowUnbound.includes("commands"), "unbound compact hint falls back to 'commands', not fake ⌘");
+    keyList = [{ section: "global", action: "app.palette", keys: "cmd-shift-p" }];
     const narrowText = text(footerView.render());
     assert.ok(!narrowText.includes("gpt-6.2-sol"));
     assert.ok(narrowText.includes("88%"));
