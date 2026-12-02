@@ -65,7 +65,8 @@ export default class SessionDetails extends View {
       pi: "run /reload in pi to connect.",
       claude: "connect the claude code status line.",
       codex: "send a prompt; if still blank, check the hooks.",
-    }[program?.key] ?? "connect a pi, claude code or codex adapter.";
+      antigravity: "connect the antigravity status line.",
+    }[program?.key] ?? "connect a pi, claude code, codex or antigravity adapter.";
     return root.p(16).gap(16).text_size(12).overflow_y_scrollbar()
       .child(v_flex().gap(7)
         .child(h_flex().gap(12).items_center()

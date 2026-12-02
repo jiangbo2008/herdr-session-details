@@ -1,13 +1,20 @@
+const APP_NAMES = {
+  pi: ["pi"],
+  "claude-code": ["claude-code", "claude"],
+  codex: ["codex"],
+  agy: ["agy", "antigravity"],
+};
+
 export function liveStatus(terminal, now = Date.now()) {
   try {
     const value = JSON.parse(terminal?.labels?.["herdr.session-details"] ?? terminal?.labels?.["pi.live-status"] ?? "null");
     const client = value?.version === 1 ? "pi" : value?.client;
-    if (![1, 2].includes(value?.version) || !["pi", "claude-code", "codex"].includes(client)
+    if (![1, 2].includes(value?.version) || !Object.hasOwn(APP_NAMES, client)
       || !Number.isInteger(value.pid) || !Number.isFinite(value.updatedAt)
       || (client === "pi" && now - value.updatedAt > 75000) || value.updatedAt > now + 30000
       || terminal?.foreground?.pid !== value.pid || terminal?.state === "finished") return null;
     const app = terminal?.report?.app ?? terminal?.status?.app;
-    if (app && ![client, client === "claude-code" ? "claude" : client].includes(app)) return null;
+    if (app && !APP_NAMES[client].includes(app)) return null;
     return value;
   } catch { return null; }
 }
@@ -55,7 +62,7 @@ export function capabilities(status) {
 
 export function quotaStatus(status, now = Date.now()) {
   const quota = status?.quota;
-  const eventDriven = status?.version === 2 && ["claude-code", "codex"].includes(status.client);
+  const eventDriven = status?.version === 2 && ["claude-code", "codex", "agy"].includes(status.client);
   if (!quota || !Number.isFinite(quota.fetchedAt) || quota.fetchedAt > now + 30000
     || (!eventDriven && now - quota.fetchedAt >= 120000)) return null;
   return {

@@ -4,15 +4,16 @@
 
 ## Clients
 
-Pass only the clients you use to `node install.mjs`: `pi`, `claude`, `codex`, or a combination. No arguments installs only the panel.
+Pass only the clients you use to `node install.mjs`: `pi`, `claude`, `codex`, `agy`, or a combination. No arguments installs only the panel. Pass `--adapters-only` on remote hosts to install only CLI adapters under `~/.local/share/herdr-session-details` without creating `~/.config/herdr-app`.
 
 - **Pi:** adds `extensions/herdr-live-status/index.ts` to your Pi agent directory. Run `/reload`. Don't also install the package as a Pi extension: that would load the adapter twice.
 - **Claude Code:** wraps its status-line command, preserving stdin and output. The previous command is saved in `~/.claude/herdr-session-details-statusline.json`. Restart Claude.
 - **Codex CLI:** merges `SessionStart`, `UserPromptSubmit`, `Stop` and `PostCompact` hooks. Restart Codex, enable hooks if your version requires it, and approve them through its normal trust flow. The installer doesn't change feature flags or bypass approval.
+- **Antigravity CLI (`agy`):** wraps its `statusLine` command in `~/.gemini/antigravity-cli/settings.json` (preserving any previous command in `~/.gemini/antigravity-cli/herdr-session-details-statusline.json`, and setting `stack_with_default: true` when no custom status line existed). Restart `agy`.
 
-Reinstalling doesn't duplicate hooks. An unrelated mod named `session-details` is left alone; use `--replace` only after reviewing what will be backed up and replaced.
+Reinstalling doesn't duplicate hooks. An unrelated directory/mod at the target location is left alone; use `--replace` only after reviewing what will be backed up and replaced.
 
-Custom directories are supported through `HERDR_APP_HOME`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. For remote sessions, install the adapter on the machine running the client; credentials stay there.
+Custom directories are supported through `HERDR_APP_HOME`, `HERDR_SESSION_DETAILS_DIR`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. For remote sessions, install the adapter on the machine running the client; credentials stay there.
 
 ## Sidebar
 
@@ -35,12 +36,12 @@ Optional: use the same mod with `"props": {"footer": true}` for a machine/branch
 Adapters publish a `herdr.session-details` terminal label containing model, effort, directory, context percentage, client/process identity, optional session ID, quota values and timestamps. Legacy `pi.live-status` labels and older v2 labels remain readable. The optional `session` capability exposes `sessionLeft`/`sessionResetAt` for the 5h window alongside weekly quota fields.
 
 - **Pi:** model, effort and context changes publish on events without waiting for quota requests; a five-second poll covers other changes. Quotas refresh once a minute. Missing heartbeats expire after 75 seconds; stale quotas after two minutes.
-- **Claude and Codex:** updates arrive through status-line callbacks or hooks. Codex may not run its first hooks until you send a prompt, including after resume. Its idle `/model` selection appears at the next turn hook; completed compaction refreshes immediately. Idle data stays valid only for the same process. Claude reads terminal ownership once per tick and only publishes changed data; identical reports retain their timestamps. Tooltips show the last published quota report; elapsed reset dates don't imply a refill.
+- **Claude, Codex, and Antigravity:** updates arrive through status-line callbacks or hooks. Codex may not run its first hooks until you send a prompt, including after resume. Its idle `/model` selection appears at the next turn hook; completed compaction refreshes immediately. Idle data stays valid only for the same process. Claude and Antigravity read terminal ownership once per tick and only publish changed data; identical reports retain their timestamps. Tooltips show the last published quota report; elapsed reset dates don't imply a refill.
 - **Codex context:** reads only the hook-provided transcript, verifies its session ID and discards conversation content. Usage is last-request tokens divided by the model window, not lifetime tokens. This can differ from Codex's baseline-adjusted percentage. Compaction clears it until a new report; large transcripts can exceed the three-second read deadline.
 
-5h usage comes from Claude's `rate_limits.five_hour`, Codex's 300-minute transcript or 18000-second usage window, and Pi's Anthropic `five_hour` or Codex usage window.
+5h usage comes from Claude's `rate_limits.five_hour`, Codex's 300-minute transcript or 18000-second usage window, Antigravity's active `gemini-5h`/`3p-5h` quota bucket, and Pi's Anthropic `five_hour` or Codex usage window.
 
-OAuth usage checks read OpenAI's `/backend-api/wham/usage` and `/rate-limit-reset-credits`, or Anthropic's `/api/oauth/usage`. These provider endpoints may change. Native Claude uses its supplied status-line JSON without reading credentials. Codex keychain-only credentials aren't read, so reset credits are unavailable in that setup.
+OAuth usage checks read OpenAI's `/backend-api/wham/usage` and `/rate-limit-reset-credits`, or Anthropic's `/api/oauth/usage`. These provider endpoints may change. Native Claude and Antigravity use their supplied status-line JSON without reading credentials. Codex keychain-only credentials aren't read, so reset credits are unavailable in that setup.
 
 ## Missing values
 
@@ -53,7 +54,7 @@ OAuth usage checks read OpenAI's `/backend-api/wham/usage` and `/rate-limit-rese
 
 Live checks on macOS used Herdr **0.1.10**, `hc` **0.1.15**, Pi **1.4.0**, Claude Code **2.1.316** and Codex CLI **0.166.0** (`--no-daemon`). They cover Pi model/effort updates and both native clients' turns, model changes, compaction and resume. Claude's original status-line output remained intact. Automated tests target Node **22/24**.
 
-API-key/local-model cases have fixture tests, not live end-to-end verification. Codex's transcript format is not a stable API; client updates may require adapter changes. Codex daemon mode, other platforms, remote setups, VoiceOver and light appearance still need QA. Gemini CLI and OpenCode adapters aren't included; their model providers can be used through Pi.
+API-key/local-model cases have fixture tests, not live end-to-end verification. Codex's transcript format is not a stable API; client updates may require adapter changes. Codex daemon mode, other platforms, remote setups, VoiceOver and light appearance still need QA. OpenCode adapters aren't included; its model providers can be used through Pi.
 
 ## Remove or roll back
 

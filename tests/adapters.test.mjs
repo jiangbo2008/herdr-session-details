@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { claudeSnapshot } from "../mods/session-details/integrations/claude.mjs";
+import { agySnapshot } from "../mods/session-details/integrations/agy.mjs";
 import { applyRecord, readTranscript, codexSnapshot } from "../mods/session-details/integrations/codex.mjs";
 import { ownsTerminal } from "../mods/session-details/integrations/terminal.mjs";
 import { liveStatus, quotaStatus } from "../mods/session-details/status.js";
@@ -227,4 +228,148 @@ test("Claude's final ownership read rejects an unrelated foreground client", asy
   await hook.run("claude", { model: { id: "sonnet" } });
   assert.equal(await readFile(hook.calls, "utf8"), "get\n");
   assert.deepEqual(JSON.parse(await readFile(hook.state, "utf8")).labels, {});
+});
+
+test("AGY maps Gemini, Orchestrator and 3P models to the matching quota bucket and hides private fields", () => {
+  const gemini = agySnapshot({
+    model: { id: "Gemini 4 Neon (XHigh)", display_name: "Gemini 4 Neon (XHigh)", effort: "xhigh" },
+    workspace: { current_dir: "/repo" },
+    context_window: { context_window_size: 1048576, used_percentage: 14.25, current_usage: { input_tokens: 10 } },
+    quota: {
+      "gemini-5h": { remaining_fraction: 0.85, reset_time: "2026-10-31T15:00:00Z", reset_in_seconds: 10800 },
+      "gemini-weekly": { remaining_fraction: 0.9, reset_time: "2026-11-05T06:00:00Z" },
+      "3p-5h": { remaining_fraction: 0.2, reset_time: "2026-10-31T14:00:00Z" },
+      "3p-weekly": { remaining_fraction: 0.3, reset_time: "2026-11-04T06:00:00Z" },
+    },
+    email: "user@example.com",
+    conversation_id: "conv-123",
+    transcript_path: "/tmp/PRIVATE_CONVERSATION.jsonl",
+  }, now);
+  assert.deepEqual(gemini.model, { id: "Gemini 4 Neon (XHigh)", name: "Gemini 4 Neon", provider: null });
+  assert.equal(gemini.effort, "xhigh");
+  assert.equal(gemini.contextPercent, 14.25);
+  assert.deepEqual(gemini.capabilities, { session: true, weekly: true, resetCredits: false });
+  assert.equal(gemini.quota.sessionLeft, 85);
+  assert.equal(gemini.quota.sessionResetAt, Date.parse("2026-10-31T15:00:00Z"));
+  assert.equal(gemini.quota.weeklyLeft, 90);
+  assert.ok(!JSON.stringify(gemini).includes("user@example.com"));
+  assert.ok(!JSON.stringify(gemini).includes("conv-123"));
+  assert.ok(!JSON.stringify(gemini).includes("PRIVATE_CONVERSATION"));
+
+  const orchestrator = agySnapshot({
+    model: { id: "Orchestrator (Neon)", display_name: "Orchestrator (Neon)" },
+    context_window: { context_window_size: 0, used_percentage: 0, current_usage: null },
+    quota: {
+      "gemini-5h": { remaining_fraction: 0.99, reset_time: "2026-10-31T16:00:00Z" },
+      "gemini-weekly": { remaining_fraction: 0.91, reset_time: "2026-11-05T06:00:00Z" },
+      "3p-5h": { remaining_fraction: 0.1, reset_time: "1970-01-01T00:00:00Z" },
+    },
+  }, now);
+  assert.deepEqual(orchestrator.model, { id: "Orchestrator (Neon)", name: "Orchestrator (Neon)", provider: null });
+  assert.equal(orchestrator.effort, null);
+  assert.equal(orchestrator.contextPercent, null);
+  assert.equal(orchestrator.quota.sessionLeft, 99);
+  assert.equal(orchestrator.quota.weeklyLeft, 91);
+
+  const thirdParty = agySnapshot({
+    model: { id: "Claude Opus 5.5 (High)", display_name: "Claude Opus 5.5 (High)", effort: "high" },
+    context_window: { context_window_size: 1000000, used_percentage: 0, current_usage: null },
+    quota: {
+      "gemini-5h": { remaining_fraction: 0.5, reset_time: "2026-10-31T16:00:00Z" },
+      "3p-5h": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
+      "3p-weekly": { reset_time: "2026-10-31T18:00:00Z" },
+    },
+  }, now);
+  assert.deepEqual(thirdParty.model, { id: "Claude Opus 5.5 (High)", name: "Claude Opus 5.5", provider: null });
+  assert.equal(thirdParty.contextPercent, 0);
+  assert.equal(thirdParty.quota.sessionLeft, 100);
+  assert.equal(thirdParty.quota.sessionResetAt, null);
+  assert.equal(thirdParty.quota.weeklyLeft, 0);
+  assert.equal(thirdParty.quota.weeklyResetAt, Date.parse("2026-10-31T18:00:00Z"));
+
+  const disabledOrUnknown = agySnapshot({
+    model: { id: "claude-sonnet-5-5-medium", display_name: "Claude Sonnet 5.5 (Medium)", effort: "medium" },
+    quota: {
+      "3p-5h": { disabled: true, remaining_fraction: 0.5 },
+      "3p-weekly": { remaining_amount: 12, reset_time: "2026-10-31T18:00:00Z" },
+    },
+  }, now);
+  assert.deepEqual(disabledOrUnknown.capabilities, { session: false, weekly: true, resetCredits: false });
+  assert.equal(disabledOrUnknown.quota.sessionLeft, null);
+  assert.equal(disabledOrUnknown.quota.weeklyLeft, null);
+  assert.equal(agySnapshot({ model: { id: "claude-sonnet-5-5-medium" }, quota: { "3p-weekly": { remaining_fraction: "invalid" } } }, now).quota.weeklyLeft, null);
+
+  const noModel = agySnapshot({ quota: { "3p-5h": { remaining_fraction: 0.5 } } }, now);
+  assert.deepEqual(noModel.capabilities, { session: false, weekly: false, resetCredits: false });
+  assert.equal(noModel.quota, null);
+
+  const idOnlyOrch = agySnapshot({
+    model: { id: "Orchestrator (Neon)" },
+    quota: { "gemini-5h": { remaining_fraction: 0.75, reset_time: "2026-10-31T16:00:00Z" } },
+  }, now);
+  assert.equal(idOnlyOrch.quota.sessionLeft, 75);
+});
+
+test("AGY terminal ownership, status validation, dedup and --previous forwarding", async t => {
+  assert.equal(ownsTerminal({ state: "live", status: { app: "antigravity" }, foreground: { pid: 123 } }, "agy"), true);
+  assert.equal(ownsTerminal({ state: "live", status: null, foreground: { pid: 123, argv: ["/usr/local/bin/agy"] } }, "agy"), true);
+  assert.equal(ownsTerminal({ state: "live", status: { app: "pi" }, foreground: { pid: 123, argv: ["node", "/pi/cli.js", "--model", "agy"] } }, "agy"), false);
+  assert.equal(ownsTerminal({ state: "live", status: null, foreground: { pid: 123, argv: ["node", "/pi/cli.js", "--model", "agy"] } }, "agy"), false);
+
+  const agyPayload = {
+    version: 2,
+    client: "agy",
+    pid: 123,
+    updatedAt: now - 3600000,
+    quota: { fetchedAt: now - 3600000, sessionLeft: 100, sessionResetAt: null, weeklyLeft: 90, weeklyResetAt: now + 3600000 },
+  };
+  const terminal = { status: { app: "antigravity" }, foreground: { pid: 123 }, labels: { "herdr.session-details": JSON.stringify(agyPayload) } };
+  assert.equal(liveStatus(terminal, now)?.client, "agy");
+  assert.equal(quotaStatus(agyPayload, now).sessionLeft, 100);
+  assert.equal(quotaStatus(agyPayload, now).weeklyLeft, 90);
+  assert.equal(liveStatus({ ...terminal, status: { app: "claude" } }, now), null);
+
+  const hook = await hookHarness(t, "antigravity");
+  const input = {
+    model: { id: "Orchestrator (Neon)", display_name: "Orchestrator (Neon)" },
+    context_window: { context_window_size: 1048576, used_percentage: 2.5 },
+    quota: {
+      "gemini-5h": { remaining_fraction: 0.95, reset_time: "2026-10-31T15:00:00Z", reset_in_seconds: 10800 },
+      "gemini-weekly": { remaining_fraction: 0.9, reset_time: "2026-11-05T06:00:00Z", reset_in_seconds: 400000 },
+    },
+  };
+  await hook.run("agy", input);
+  assert.equal(await readFile(hook.calls, "utf8"), "get\nlabel\n");
+  const first = JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"];
+  // Ticking reset_in_seconds alone must not rewrite the label when reset_time is unchanged.
+  input.quota["gemini-5h"].reset_in_seconds = 10795;
+  await hook.run("agy", input);
+  assert.equal(await readFile(hook.calls, "utf8"), "get\nlabel\nget\n");
+  assert.equal(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"], first);
+
+  input.context_window.used_percentage = 3.0;
+  await hook.run("agy", input);
+  assert.equal(await readFile(hook.calls, "utf8"), "get\nlabel\nget\nget\nlabel\n");
+  assert.equal(JSON.parse(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"]).contextPercent, 3);
+
+  const dir = await directory(t);
+  const script = join(dir, "prev-agy.mjs");
+  await writeFile(script, 'let s=""; for await(const c of process.stdin) s+=c; process.stdout.write(JSON.parse(s).model.display_name+" AGY-HUD\\n");');
+  const prev = join(dir, "prev-agy.json");
+  await writeFile(prev, JSON.stringify({ command: `"${process.execPath}" "${script}"` }));
+  const wrapper = new URL("../mods/session-details/integrations/agy.mjs", import.meta.url).pathname;
+  const output = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [wrapper, "--previous", prev], { env: { ...process.env, HC_TERMINAL_ID: "" } }, (error, stdout, stderr) => {
+      if (error) return reject(error);
+      assert.equal(stderr, "");
+      resolve(stdout);
+    });
+    child.stdin.end(JSON.stringify({ model: { display_name: "Neon" } }));
+  });
+  assert.equal(output, "Neon AGY-HUD\n");
+
+  const rejected = await hookHarness(t, "pi");
+  await rejected.run("agy", input);
+  assert.equal(await readFile(rejected.calls, "utf8"), "get\n");
+  assert.deepEqual(JSON.parse(await readFile(rejected.state, "utf8")).labels, {});
 });
