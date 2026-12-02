@@ -112,20 +112,20 @@ export function estimateLeftWidth({ machine = "This computer", branch = "", agen
   const branchShown = String(branch).slice(0, 24);
   const agentsText = `${agentCount} ${agentCount === 1 ? "agent" : "agents"}`;
   const needsText = needsCount > 0 ? `· ${needsCount} ${needsCount === 1 ? "needs" : "need"} you` : "";
-  return 28
-    + 19 + machineShown.length * 7.2
-    + (branchShown ? 35 + branchShown.length * 7.2 : 0)
-    + 28 + agentsText.length * 7.2
-    + (needsText ? 6 + needsText.length * 7.2 : 0);
+  return 14
+    + 19 + machineShown.length * 5.8
+    + (branchShown ? 35 + branchShown.length * 5.8 : 0)
+    + 28 + agentsText.length * 5.8
+    + (needsText ? 6 + needsText.length * 5.8 : 0);
 }
 
 export function footerTier(barWidth, leftWidth) {
-  const avail = barWidth - leftWidth - 137;
-  if (avail >= 500) return "full";
-  if (avail >= 360) return "compact";
-  if (avail >= 200) return "metrics";
-  const compactAvail = barWidth - leftWidth - 62;
-  return compactAvail >= 110 ? "minimal" : "none";
+  const avail = barWidth - leftWidth - 135;
+  if (avail >= 440) return "full";
+  if (avail >= 340) return "compact";
+  if (avail >= 180) return "metrics";
+  const compactAvail = barWidth - leftWidth - 60;
+  return compactAvail >= 105 ? "minimal" : "none";
 }
 
 export function lowestQuotaKey(quota, supported) {

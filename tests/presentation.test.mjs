@@ -140,9 +140,15 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
   agentList = [...Array.from({ length: 14 }, () => ({ status: "idle" })), { status: "blocked" }, { status: "blocked" }];
   keyList = [{ section: "global", action: "app.palette", keys: "cmd-shift-p" }];
 
-  // 1. Plain shell hides session group while matching workspace-status left/right chrome.
+  // 1. Plain shell hides session group while keeping fixed 3-child / 2-child slot structure.
   value = null;
   const shellFooter = footerView.render();
+  assert.equal(shellFooter.children.length, 3);
+  assert.deepEqual(shellFooter.children[2].styles.id, ["footer-right"]);
+  assert.equal(shellFooter.children[2].children.length, 2);
+  assert.deepEqual(shellFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+  assert.equal(shellFooter.children[2].children[0].children.length, 0);
+  assert.deepEqual(shellFooter.children[2].children[1].styles.id, ["palette"]);
   const shellText = text(shellFooter);
   assert.ok(shellText.includes("bwgdc2"));
   assert.ok(shellText.includes("main"));
@@ -151,9 +157,13 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
   assert.ok(shellText.includes("⌘⇧P  commands"));
   assert.ok(!shellText.includes("not connected"));
 
-  // 2. Unconnected remote AI terminal shows dim '<client> · not connected' and machine-specific tooltip.
+  // 2. Unconnected remote AI terminal shows dim '<client> · not connected' and keeps the same 2-child right slot.
   program = { key: "antigravity", name: "Antigravity" };
   const unconnFooter = footerView.render();
+  assert.equal(unconnFooter.children.length, 3);
+  assert.equal(unconnFooter.children[2].children.length, 2);
+  assert.deepEqual(unconnFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+  assert.deepEqual(unconnFooter.children[2].children[1].styles.id, ["palette"]);
   assert.ok(text(unconnFooter).includes("antigravity · not connected"));
   assert.ok(nodes(unconnFooter).some(n => n.styles.tooltip?.[0]?.includes("install the adapter on bwgdc2.")));
 
@@ -170,6 +180,10 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
       quota: { fetchedAt: Date.now(), sessionLeft: 12, sessionResetAt: resetAt, weeklyLeft: 64, weeklyResetAt: Date.now() + 5 * 86400000, resetCount: 2 },
     };
     const warnFooter = footerView.render();
+    assert.equal(warnFooter.children.length, 3);
+    assert.equal(warnFooter.children[2].children.length, 2);
+    assert.deepEqual(warnFooter.children[2].children[0].styles.id, ["footer-session-slot"]);
+    assert.deepEqual(warnFooter.children[2].children[1].styles.id, ["palette"]);
     const warnText = text(warnFooter);
     assert.ok(warnText.includes("gpt-6.2-sol"));
     assert.ok(warnText.includes("88%"));
@@ -224,10 +238,17 @@ test("footer helpers distinguish reset formatting, AI clients, lowest quota and 
 
   const leftDefault = estimateLeftWidth({ machine: "bwgdc2", branch: "main", agentCount: 16, needsCount: 0 });
   const leftNeeds = estimateLeftWidth({ machine: "bwgdc2", branch: "main", agentCount: 16, needsCount: 2 });
+  const macLeftIdle = estimateLeftWidth({ machine: "This computer", branch: "main", agentCount: 3, needsCount: 0 });
+  const macLeftBlocked = estimateLeftWidth({ machine: "This computer", branch: "main", agentCount: 4, needsCount: 1 });
   assert.equal(footerTier(1000, leftDefault), "full");
   assert.equal(footerTier(1000, leftNeeds), "full");
-  assert.equal(footerTier(820, leftDefault), "compact");
-  assert.equal(footerTier(700, leftDefault), "metrics");
+  assert.equal(footerTier(1000, macLeftBlocked), "full");
+  assert.equal(footerTier(760, macLeftIdle), "compact");
+  assert.equal(footerTier(820, leftNeeds), "compact");
+  assert.equal(footerTier(660, leftDefault), "metrics");
+  assert.equal(footerTier(700, macLeftIdle), "metrics");
+  assert.equal(footerTier(560, macLeftBlocked), "minimal");
   assert.equal(footerTier(560, leftNeeds), "minimal");
+  assert.equal(footerTier(440, macLeftBlocked), "none");
   assert.equal(footerTier(440, leftNeeds), "none");
 });

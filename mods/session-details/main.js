@@ -121,23 +121,12 @@ export default class SessionDetails extends View {
       const footerHelp = space?.machine
         ? `install the adapter on ${space.machine}.`
         : (CLIENT_HELP[unconnKey] ?? "connect a pi, claude code, codex or antigravity adapter.");
-      const hasSessionGroup = (Boolean(status) && tier !== "none") || (Boolean(unconnKey) && !compactBar);
       const paletteText = this.paletteHint(compactBar);
 
-      return h_flex().id("session-details").size_full().px(compactBar ? 10 : 14).gap(compactBar ? 10 : 16).items_center()
-        .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-        .on_size_change((size, cx) => {
-          const w = Math.round(size.width);
-          if (w > 0 && w !== this.width) { this.width = w; cx.notify(); }
-        })
-        .child(h_flex().flex_none().gap(compactBar ? 10 : 16).items_center()
-          .child(label(space?.machine ? "server" : "monitor", machineLabel))
-          .when(Boolean(branchLabel), el => el.child(label("branch", branchLabel)))
-          .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim))
-            .child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
-            .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`)))))
-        .child(div().flex_1().min_w(0))
-        .when(Boolean(status) && tier !== "none", el => el.child(h_flex().min_w(0).flex_shrink(1).gap(compactBar ? 10 : 13).items_center()
+      let sessionSlot;
+      if (Boolean(status) && tier !== "none") {
+        sessionSlot = h_flex().id("footer-session-slot").min_w(0).flex_shrink(1).items_center()
+          .gap(compactBar ? 10 : 13).pr(compactBar ? 10 : 16)
           .when(showModel, m => m.child(div().min_w(0).max_w(150).flex_shrink(1).truncate().text_size(11.8).text_color(t.muted)
             .tooltip(status?.model?.id ?? status.model.name).child(status.model.name.toLowerCase())))
           .when(showEffort, m => m.child(div().flex_none().text_size(11.5).text_color(t.dim)
@@ -152,15 +141,37 @@ export default class SessionDetails extends View {
           .when(showResets, m => m.child(div().flex_none().text_size(11.5).text_color(t.muted)
             .tooltip([resetsTooltip, reported].filter(Boolean).join(". "))
             .accessibility_label(resetsTooltip)
-            .child(`${quota.resetCount} ${quota.resetCount === 1 ? "reset" : "resets"}`)))))
-        .when(!status && Boolean(unconnKey) && !compactBar, el => el.child(div().min_w(0).flex_shrink(1).truncate().text_size(11.8).text_color(t.dim)
-          .tooltip(`${unconnKey} · not connected — ${footerHelp}`)
-          .accessibility_label(`${unconnKey} not connected. ${footerHelp}`)
-          .child(`${unconnKey} · not connected`)))
-        .when(hasSessionGroup, el => el.child(div().w(1).h(12).flex_none().bg(t.border)))
-        .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim)
-          .tooltip("commands").accessibility_label("commands")
-          .on_click(() => run("app.palette")).child(paletteText));
+            .child(`${quota.resetCount} ${quota.resetCount === 1 ? "reset" : "resets"}`)))
+          .child(div().id("footer-sep").ml(compactBar ? 0 : 3).w(1).h(12).flex_none().bg(t.border));
+      } else if (Boolean(unconnKey) && !compactBar) {
+        sessionSlot = h_flex().id("footer-session-slot").min_w(0).flex_shrink(1).items_center().gap(16).pr(16)
+          .child(div().min_w(0).flex_shrink(1).truncate().text_size(11.8).text_color(t.dim)
+            .tooltip(`${unconnKey} · not connected — ${footerHelp}`)
+            .accessibility_label(`${unconnKey} not connected. ${footerHelp}`)
+            .child(`${unconnKey} · not connected`))
+          .child(div().id("footer-sep").w(1).h(12).flex_none().bg(t.border));
+      } else {
+        sessionSlot = div().id("footer-session-slot").flex_none();
+      }
+
+      return h_flex().id("session-details").size_full().px(compactBar ? 10 : 14).gap(compactBar ? 10 : 16).items_center()
+        .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+        .on_size_change((size, cx) => {
+          const w = Math.round(size.width);
+          if (w > 0 && w !== this.width) { this.width = w; cx.notify(); }
+        })
+        .child(h_flex().id("footer-left").flex_none().gap(compactBar ? 10 : 16).items_center()
+          .child(label(space?.machine ? "server" : "monitor", machineLabel))
+          .when(Boolean(branchLabel), el => el.child(label("branch", branchLabel)))
+          .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim))
+            .child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
+            .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`)))))
+        .child(div().flex_1().min_w(0))
+        .child(h_flex().id("footer-right").min_w(0).flex_shrink(1).items_center()
+          .child(sessionSlot)
+          .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim)
+            .tooltip("commands").accessibility_label("commands")
+            .on_click(() => run("app.palette")).child(paletteText)));
     }
 
     const root = v_flex().id("session-details").font_family(font).size_full().min_w(0).bg(t.chrome).border_t(1).border_color(t.border)
