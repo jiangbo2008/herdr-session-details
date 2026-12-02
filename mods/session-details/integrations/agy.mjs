@@ -11,20 +11,17 @@ function quotaFamily(model) {
   return "3p";
 }
 
-function fractionLeft(value) {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.min(100, value * 100)) : null;
+function fractionLeft(bucket) {
+  const value = bucket?.remaining_fraction;
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.min(100, value * 100));
+  if (value === undefined && bucket?.remaining_amount === undefined && bucket?.reset_time) return 0;
+  return null;
 }
 
-function bucketResetAt(bucket, now) {
+function bucketResetAt(bucket) {
   const parsed = timestamp(bucket?.reset_time);
   // AGY emits epoch 0 ("1970-01-01T00:00:00Z") when a quota window has not started counting down yet.
-  if (parsed != null && parsed > 0) return parsed;
-  if (parsed === null && typeof bucket?.reset_in_seconds === "number"
-    && Number.isFinite(bucket.reset_in_seconds) && bucket.reset_in_seconds > 0) {
-    return now + bucket.reset_in_seconds * 1000;
-  }
-  return null;
+  return parsed != null && parsed > 0 ? parsed : null;
 }
 
 export function agySnapshot(data, now = Date.now()) {
@@ -58,10 +55,10 @@ export function agySnapshot(data, now = Date.now()) {
     capabilities: { session: session != null, weekly: weekly != null, resetCredits: false },
     quota: session || weekly ? {
       ...emptyQuota(now),
-      sessionLeft: fractionLeft(session?.remaining_fraction),
-      sessionResetAt: bucketResetAt(session, now),
-      weeklyLeft: fractionLeft(weekly?.remaining_fraction),
-      weeklyResetAt: bucketResetAt(weekly, now),
+      sessionLeft: fractionLeft(session),
+      sessionResetAt: bucketResetAt(session),
+      weeklyLeft: fractionLeft(weekly),
+      weeklyResetAt: bucketResetAt(weekly),
     } : null,
   };
 }

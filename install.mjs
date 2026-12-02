@@ -57,9 +57,9 @@ async function planStatuslineWrap({
   }
   const nextStatusLine = {
     ...current,
-    type: "command",
     command: command(process.execPath, adapterPath, "--previous", previousPath),
   };
+  if (!allowImplicitType || current?.type !== undefined) nextStatusLine.type = "command";
   if (defaultStackWithDefault && !current?.command) {
     nextStatusLine.stack_with_default = current?.stack_with_default ?? true;
   }
@@ -93,7 +93,7 @@ export async function install(clients, paths = {}) {
   const piDir = paths.piDir ?? process.env.PI_CODING_AGENT_DIR ?? join(home, ".pi/agent");
   const claudeDir = paths.claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude");
   const codexHome = paths.codexHome ?? process.env.CODEX_HOME ?? join(home, ".codex");
-  const agyDir = paths.agyDir ?? process.env.AGY_CONFIG_DIR ?? join(home, ".gemini/antigravity-cli");
+  const agyDir = paths.agyDir ?? join(home, ".gemini/antigravity-cli");
   const target = adaptersOnly
     ? (paths.adapterDir ?? process.env.HERDR_SESSION_DETAILS_DIR ?? join(home, ".local/share/herdr-session-details"))
     : join(appHome, "mods/session-details");

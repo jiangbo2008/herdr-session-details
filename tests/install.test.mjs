@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, readFile, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { exec } from "node:child_process";
@@ -103,17 +103,17 @@ test("AGY install sets stack_with_default, tolerates normalized settings, and pr
   const after = await load(settingsPath);
   assert.equal(after.model, "Orchestrator (Neon)");
   assert.deepEqual(after.trustedWorkspaces, ["/repo"]);
-  assert.equal(after.statusLine.type, "command");
+  assert.equal(after.statusLine.type, undefined);
   assert.equal(after.statusLine.stack_with_default, true);
   assert.deepEqual(await load(join(paths.agyDir, "herdr-session-details-statusline.json")), {});
 
-  // Simulate agy startup normalization removing default "type": "command".
-  const normalized = { ...after, statusLine: { command: after.statusLine.command, stack_with_default: true } };
-  await writeFile(settingsPath, JSON.stringify(normalized));
+  // Re-running after agy startup normalization (omitting "type") must not rewrite settings.json or create backups.
+  const backupsBefore = (await readdir(paths.agyDir)).filter(name => name.startsWith("settings.json.backup-"));
   await install(["agy"], paths);
+  const backupsAfter = (await readdir(paths.agyDir)).filter(name => name.startsWith("settings.json.backup-"));
+  assert.deepEqual(backupsAfter, backupsBefore);
   const afterSecond = await load(settingsPath);
-  assert.equal(afterSecond.statusLine.command, after.statusLine.command);
-  assert.equal(afterSecond.statusLine.stack_with_default, true);
+  assert.deepEqual(afterSecond, after);
   assert.deepEqual(await load(join(paths.agyDir, "herdr-session-details-statusline.json")), {});
 
   // Existing custom AGY status line keeps its stdout/stdin and custom flags.

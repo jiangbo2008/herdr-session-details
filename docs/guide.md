@@ -13,7 +13,7 @@ Pass only the clients you use to `node install.mjs`: `pi`, `claude`, `codex`, `a
 
 Reinstalling doesn't duplicate hooks. An unrelated directory/mod at the target location is left alone; use `--replace` only after reviewing what will be backed up and replaced.
 
-Custom directories are supported through `HERDR_APP_HOME`, `HERDR_SESSION_DETAILS_DIR`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `AGY_CONFIG_DIR`. For remote sessions, install the adapter on the machine running the client; credentials stay there.
+Custom directories are supported through `HERDR_APP_HOME`, `HERDR_SESSION_DETAILS_DIR`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. For remote sessions, install the adapter on the machine running the client; credentials stay there.
 
 ## Sidebar
 

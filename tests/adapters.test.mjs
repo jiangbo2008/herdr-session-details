@@ -277,26 +277,27 @@ test("AGY maps Gemini, Orchestrator and 3P models to the matching quota bucket a
     quota: {
       "gemini-5h": { remaining_fraction: 0.5, reset_time: "2026-10-31T16:00:00Z" },
       "3p-5h": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z", reset_in_seconds: 0 },
-      "3p-weekly": { remaining_fraction: 0.985, reset_in_seconds: 3600 },
+      "3p-weekly": { reset_time: "2026-10-31T18:00:00Z" },
     },
   }, now);
   assert.deepEqual(thirdParty.model, { id: "Claude Opus 5.5 (High)", name: "Claude Opus 5.5", provider: null });
   assert.equal(thirdParty.contextPercent, 0);
   assert.equal(thirdParty.quota.sessionLeft, 100);
   assert.equal(thirdParty.quota.sessionResetAt, null);
-  assert.equal(thirdParty.quota.weeklyLeft, 98.5);
-  assert.equal(thirdParty.quota.weeklyResetAt, now + 3600000);
+  assert.equal(thirdParty.quota.weeklyLeft, 0);
+  assert.equal(thirdParty.quota.weeklyResetAt, Date.parse("2026-10-31T18:00:00Z"));
 
   const disabledOrUnknown = agySnapshot({
     model: { id: "claude-sonnet-5-5-medium", display_name: "Claude Sonnet 5.5 (Medium)", effort: "medium" },
     quota: {
       "3p-5h": { disabled: true, remaining_fraction: 0.5 },
-      "3p-weekly": { remaining_fraction: "invalid" },
+      "3p-weekly": { remaining_amount: 12, reset_time: "2026-10-31T18:00:00Z" },
     },
   }, now);
   assert.deepEqual(disabledOrUnknown.capabilities, { session: false, weekly: true, resetCredits: false });
   assert.equal(disabledOrUnknown.quota.sessionLeft, null);
   assert.equal(disabledOrUnknown.quota.weeklyLeft, null);
+  assert.equal(agySnapshot({ model: { id: "claude-sonnet-5-5-medium" }, quota: { "3p-weekly": { remaining_fraction: "invalid" } } }, now).quota.weeklyLeft, null);
 
   const noModel = agySnapshot({ quota: { "3p-5h": { remaining_fraction: 0.5 } } }, now);
   assert.deepEqual(noModel.capabilities, { session: false, weekly: false, resetCredits: false });
