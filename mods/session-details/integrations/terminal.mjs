@@ -1,8 +1,23 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { isDeepStrictEqual, promisify } from "node:util";
 
 const exec = promisify(execFile);
 export const LABEL = "herdr.session-details";
+
+const CLIENTS = {
+  "claude-code": {
+    apps: ["claude", "claude-code"],
+    pattern: /(?:^|[/\\])claude(?:\.exe)?$|[/\\]@anthropic-ai[/\\]claude-code[/\\]/,
+  },
+  codex: {
+    apps: ["codex"],
+    pattern: /(?:^|[/\\])codex(?:\.exe|\.js)?$/,
+  },
+  agy: {
+    apps: ["antigravity", "agy"],
+    pattern: /(?:^|[/\\])(?:agy|antigravity)(?:\.exe)?$/,
+  },
+};
 
 export async function readInput() {
   let input = "";
@@ -13,14 +28,23 @@ export async function readInput() {
   return input;
 }
 
+export async function forwardStatusline(command, input) {
+  if (!command) return 0;
+  return new Promise(resolve => {
+    const child = spawn(command, { shell: true, stdio: ["pipe", "inherit", "inherit"] });
+    child.stdin.on("error", () => {});
+    child.on("error", () => resolve(1));
+    child.on("exit", code => resolve(code ?? 1));
+    child.stdin.end(input);
+  });
+}
+
 export function ownsTerminal(terminal, client) {
-  const apps = client === "claude-code" ? ["claude", "claude-code"] : ["codex"];
-  const pattern = client === "claude-code"
-    ? /(?:^|[/\\])claude(?:\.exe)?$|[/\\]@anthropic-ai[/\\]claude-code[/\\]/
-    : /(?:^|[/\\])codex(?:\.exe|\.js)?$/;
+  const entry = CLIENTS[client];
+  if (!entry) return false;
   return terminal?.state === "live" && Number.isInteger(terminal.foreground?.pid)
-    && (terminal.status?.app ? apps.includes(terminal.status.app)
-      : terminal.foreground.argv?.slice(0, 2).some(arg => pattern.test(arg)));
+    && (terminal.status?.app ? entry.apps.includes(terminal.status.app)
+      : terminal.foreground.argv?.slice(0, 2).some(arg => entry.pattern.test(arg)));
 }
 
 export async function getTerminal(client) {
@@ -39,12 +63,12 @@ export function previousStatus(terminal, client) {
 }
 
 export async function publish(client, snapshot, expectedPid) {
-  // Claude builds synchronously before this read; Codex passes its pre-I/O pid to reject process switches.
+  // Claude/AGY build synchronously before this read; Codex passes its pre-I/O pid to reject process switches.
   const current = await getTerminal(client);
   if (!current || (expectedPid !== undefined && current.foreground.pid !== expectedPid)) return;
   const value = { ...snapshot, version: 2, client, pid: current.foreground.pid, updatedAt: Date.now() };
   const previous = previousStatus(current, client);
-  if (client === "claude-code" && previous) {
+  if (["claude-code", "agy"].includes(client) && previous) {
     // Identical event-driven reports keep their timestamps; they don't need a heartbeat.
     const comparable = { ...value, updatedAt: previous.updatedAt };
     if (comparable.quota && previous.quota) comparable.quota = { ...comparable.quota, fetchedAt: previous.quota.fetchedAt };

@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
+const SUPPORTED_CLIENTS = ["pi", "claude", "codex", "agy"];
+const USAGE = "Usage: node install.mjs [--adapters-only] [--replace] [pi] [claude] [codex] [agy]";
+
 const exists = path => access(path).then(() => true, () => false);
 const quote = value => process.platform === "win32" ? `"${value.replaceAll('"', '\\"')}"` : `'${value.replaceAll("'", "'\\''")}'`;
 const command = (...args) => args.map(quote).join(" ");
@@ -27,6 +30,43 @@ async function save(path, value, stamp) {
   await rename(temp, path);
 }
 
+async function planStatuslineWrap({
+  settingsPath,
+  previousPath,
+  adapterPath,
+  label,
+  allowImplicitType = false,
+  defaultStackWithDefault = false,
+  writes,
+}) {
+  const settings = await jsonFile(settingsPath);
+  const current = settings.statusLine;
+  if (current !== undefined) {
+    const isObj = Boolean(current) && typeof current === "object" && !Array.isArray(current);
+    const validType = allowImplicitType ? (current?.type === undefined || current?.type === "command") : current?.type === "command";
+    const validCmd = allowImplicitType ? (current?.command === undefined || typeof current?.command === "string") : typeof current?.command === "string";
+    if (!isObj || !validType || !validCmd) throw new Error(`Unsupported ${label} status line; left unchanged`);
+    if (current.enabled === false) throw new Error(`${label} status line is disabled; left unchanged`);
+  }
+  const wrapped = typeof current?.command === "string"
+    && (current.command.includes(quote(adapterPath)) || current.command.includes(quote(previousPath)));
+  if (wrapped) {
+    if (!await exists(previousPath)) throw new Error(`Original ${label} status line backup is missing; left unchanged`);
+  } else {
+    writes.push([previousPath, current ?? {}]);
+  }
+  const nextStatusLine = {
+    ...current,
+    type: "command",
+    command: command(process.execPath, adapterPath, "--previous", previousPath),
+  };
+  if (defaultStackWithDefault && !current?.command) {
+    nextStatusLine.stack_with_default = current?.stack_with_default ?? true;
+  }
+  const next = { ...settings, statusLine: nextStatusLine };
+  if (JSON.stringify(settings) !== JSON.stringify(next)) writes.push([settingsPath, next]);
+}
+
 export function codexHooks(config, adapterPath, adapterCommand) {
   const result = structuredClone(config);
   result.hooks ??= {};
@@ -34,7 +74,9 @@ export function codexHooks(config, adapterPath, adapterCommand) {
   for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "PostCompact"]) {
     const groups = result.hooks[event] ??= [];
     if (!Array.isArray(groups) || groups.some(group => !Array.isArray(group?.hooks))) throw new Error(`Invalid ${event} hooks`);
-    const installed = groups.flatMap(group => group.hooks).find(hook => hook.command?.includes(quote(adapterPath)));
+    const installed = groups.flatMap(group => group.hooks).find(hook =>
+      hook.command?.includes(quote(adapterPath))
+      || /[/\\]integrations[/\\]codex\.mjs(?:['"\s]|$)/.test(hook.command ?? ""));
     if (installed) installed.command = adapterCommand;
     else groups.push({ hooks: [{ type: "command", command: adapterCommand, timeout: 10 }] });
   }
@@ -42,32 +84,45 @@ export function codexHooks(config, adapterPath, adapterCommand) {
 }
 
 export async function install(clients, paths = {}) {
-  if (clients.some(client => !["pi", "claude", "codex"].includes(client))) throw new Error("Usage: node install.mjs [pi] [claude] [codex]");
+  if (clients.some(client => !SUPPORTED_CLIENTS.includes(client))) throw new Error(USAGE);
+  const adaptersOnly = Boolean(paths.adaptersOnly);
+  if (adaptersOnly && clients.length === 0) throw new Error(`${USAGE} (--adapters-only requires at least one client)`);
+
   const home = paths.home ?? homedir();
   const appHome = paths.appHome ?? process.env.HERDR_APP_HOME ?? join(home, ".config/herdr-app");
   const piDir = paths.piDir ?? process.env.PI_CODING_AGENT_DIR ?? join(home, ".pi/agent");
   const claudeDir = paths.claudeDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude");
   const codexHome = paths.codexHome ?? process.env.CODEX_HOME ?? join(home, ".codex");
-  const target = join(appHome, "mods/session-details");
+  const agyDir = paths.agyDir ?? process.env.AGY_CONFIG_DIR ?? join(home, ".gemini/antigravity-cli");
+  const target = adaptersOnly
+    ? (paths.adapterDir ?? process.env.HERDR_SESSION_DETAILS_DIR ?? join(home, ".local/share/herdr-session-details"))
+    : join(appHome, "mods/session-details");
   const stamp = `${Date.now()}-${process.pid}`;
   const writes = [];
   if (await exists(target) && !await exists(join(target, ".session-details-installed")) && !paths.replace) {
-    throw new Error("A mod already exists at session-details. Review it, then use --replace to back it up and replace it.");
+    throw new Error(`A ${adaptersOnly ? "directory" : "mod"} already exists at ${target}. Review it, then use --replace to back it up and replace it.`);
   }
 
   // Validate existing configuration before touching installed code.
   if (clients.includes("claude")) {
-    const path = join(claudeDir, "settings.json");
-    const settings = await jsonFile(path);
-    const adapter = join(target, "integrations/claude.mjs");
-    const previousPath = join(claudeDir, "herdr-session-details-statusline.json");
-    const current = settings.statusLine;
-    if (current && (current.type !== "command" || typeof current.command !== "string")) throw new Error("Unsupported Claude status line; left unchanged");
-    if (current?.command.includes(quote(adapter))) {
-      if (!await exists(previousPath)) throw new Error("Original Claude status line backup is missing; left unchanged");
-    } else writes.push([previousPath, current ?? {}]);
-    const next = { ...settings, statusLine: { ...current, type: "command", command: command(process.execPath, adapter, "--previous", previousPath) } };
-    if (JSON.stringify(settings) !== JSON.stringify(next)) writes.push([path, next]);
+    await planStatuslineWrap({
+      settingsPath: join(claudeDir, "settings.json"),
+      previousPath: join(claudeDir, "herdr-session-details-statusline.json"),
+      adapterPath: join(target, "integrations/claude.mjs"),
+      label: "Claude",
+      writes,
+    });
+  }
+  if (clients.includes("agy")) {
+    await planStatuslineWrap({
+      settingsPath: join(agyDir, "settings.json"),
+      previousPath: join(agyDir, "herdr-session-details-statusline.json"),
+      adapterPath: join(target, "integrations/agy.mjs"),
+      label: "Antigravity",
+      allowImplicitType: true,
+      defaultStackWithDefault: true,
+      writes,
+    });
   }
   if (clients.includes("codex")) {
     const path = join(codexHome, "hooks.json");
@@ -77,15 +132,23 @@ export async function install(clients, paths = {}) {
     if (JSON.stringify(settings) !== JSON.stringify(next)) writes.push([path, next]);
   }
 
-  const staged = join(appHome, `.session-details-stage-${stamp}`);
-  await mkdir(join(appHome, "mods"), { recursive: true });
-  await cp(join(root, "mods/session-details"), staged, { recursive: true });
-  await writeFile(join(staged, "README.md"), "# Session Details\n\n[Setup and documentation](https://github.com/filipores/herdr-session-details#readme)\n");
+  const stageRoot = adaptersOnly ? dirname(target) : appHome;
+  const staged = join(stageRoot, `.session-details-stage-${stamp}`);
+  await mkdir(dirname(target), { recursive: true });
+  if (adaptersOnly) {
+    await mkdir(staged, { recursive: true });
+    await cp(join(root, "mods/session-details/integrations"), join(staged, "integrations"), { recursive: true });
+  } else {
+    await cp(join(root, "mods/session-details"), staged, { recursive: true });
+    await writeFile(join(staged, "README.md"), "# Session Details\n\n[Setup and documentation](https://github.com/filipores/herdr-session-details#readme)\n");
+  }
   await cp(join(root, "LICENSE"), join(staged, "LICENSE"));
   await writeFile(join(staged, ".session-details-installed"), "1\n");
   if (await exists(target)) {
-    await mkdir(join(appHome, "backups"), { recursive: true });
-    await rename(target, join(appHome, "backups", `session-details-${stamp}`));
+    const backupDir = adaptersOnly ? join(stageRoot, "herdr-session-details-backups") : join(appHome, "backups");
+    const backupName = adaptersOnly ? stamp : `session-details-${stamp}`;
+    await mkdir(backupDir, { recursive: true });
+    await rename(target, join(backupDir, backupName));
   }
   await rename(staged, target);
 
@@ -106,7 +169,14 @@ export async function install(clients, paths = {}) {
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    const target = await install(args.filter(arg => arg !== "--replace"), { replace: args.includes("--replace") });
-    console.log(`Installed: ${target}\nExisting files backed up. Reload Pi; restart Claude/Codex. Approve Codex hooks if prompted.`);
+    const flags = new Set(args.filter(arg => arg.startsWith("--")));
+    const unknownFlag = [...flags].find(flag => !["--replace", "--adapters-only"].includes(flag));
+    if (unknownFlag) throw new Error(`Unknown option: ${unknownFlag}\n${USAGE}`);
+    const clients = args.filter(arg => !arg.startsWith("--"));
+    const target = await install(clients, {
+      replace: flags.has("--replace"),
+      adaptersOnly: flags.has("--adapters-only"),
+    });
+    console.log(`Installed: ${target}\nExisting files backed up. Reload Pi; restart Claude/Codex/AGY. Approve Codex hooks if prompted.`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

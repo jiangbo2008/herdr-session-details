@@ -73,13 +73,13 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     } });
     return builder;
   }
-  let value, footer = false;
+  let value, app, program, footer = false;
   const dependencies = {
     "gpui-kit": { View: class {}, div: element, svg: element, image: element },
     "gpui-base": { h_flex: element, v_flex: element },
     "./status.js": { liveStatus, percent, dateTime, quotaStatus, resetSummary, capabilities },
     herdr: { focused: () => ({ terminal: "t1" }), panes: () => [], spaces: () => [],
-      terminals: () => [{ address: "t1", foreground: { pid: 123 }, labels: { "herdr.session-details": JSON.stringify(value) } }],
+      terminals: () => [{ address: "t1", ...(app ? { status: { app } } : {}), program, foreground: { pid: 123 }, labels: { "herdr.session-details": JSON.stringify(value) } }],
       props: () => ({ footer }), theme: () => ({}), settings: () => ({}), shared: () => null, window: () => ({}), run() {} },
   };
   const mod = new vm.SourceTextModule(await readFile(new URL("../mods/session-details/main.js", import.meta.url), "utf8"));
@@ -105,6 +105,20 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     }
     assert.ok(text(rendered).includes("80%"), "weekly allowance stays visible, including old v2 labels");
   }
+  app = "antigravity";
+  value = { version: 2, client: "agy", pid: 123, updatedAt: Date.now(),
+    model: { id: "Orchestrator (Neon)", name: "Orchestrator (Neon)" }, contextPercent: 12.4,
+    capabilities: { session: true, weekly: true },
+    quota: { fetchedAt: Date.now(), sessionLeft: 99, sessionResetAt: Date.now() + 3600000, weeklyLeft: 90 } };
+  const agyRendered = view.render();
+  assert.ok(text(agyRendered).includes("orchestrator (neon)"));
+  assert.ok(text(agyRendered).includes("12%"));
+  assert.ok(text(agyRendered).includes("99%"));
+  value = null;
+  program = { key: "antigravity", name: "Antigravity" };
+  assert.ok(text(view.render()).includes("connect the antigravity status line."));
+  app = undefined;
+  program = undefined;
   footer = true;
   const rendered = view.render();
   assert.ok(text(rendered).includes("this computer"));

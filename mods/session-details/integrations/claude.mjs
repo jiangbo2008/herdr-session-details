@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { emptyQuota, remaining, timestamp } from "./usage.mjs";
-import { readInput, publish } from "./terminal.mjs";
+import { forwardStatusline, readInput, publish } from "./terminal.mjs";
+
+export { forwardStatusline };
 
 export function claudeSnapshot(data, now = Date.now()) {
   const session = data.rate_limits?.five_hour;
@@ -24,21 +25,10 @@ async function update(input) {
   await publish("claude-code", claudeSnapshot(JSON.parse(input)));
 }
 
-export async function forwardStatusline(command, input) {
-  if (!command) return 0;
-  return new Promise(resolve => {
-    const child = spawn(command, { shell: true, stdio: ["pipe", "inherit", "inherit"] });
-    child.stdin.on("error", () => {});
-    child.on("error", () => resolve(1));
-    child.on("exit", code => resolve(code ?? 1));
-    child.stdin.end(input);
-  });
-}
-
 if (import.meta.main) {
   const input = await readInput().catch(() => "");
   const previous = process.argv[2] === "--previous"
-    ? await readFile(process.argv[3], "utf8").then(JSON.parse) : null;
+    ? await readFile(process.argv[3], "utf8").then(JSON.parse).catch(() => null) : null;
   const command = previous?.command;
   const [code] = await Promise.all([
     forwardStatusline(command, input),

@@ -15,9 +15,9 @@ node install.mjs pi
 herdr-app do mod.open --name session-details
 ```
 
-Use `claude` or `codex` instead of `pi`, or combine them. Run `/reload` in Pi; restart Claude Code or Codex after installing. Approve Codex's new hooks if prompted.
+Use `claude`, `codex`, or `agy` instead of `pi`, or combine them. Add `--adapters-only` on remote Linux hosts that only need CLI adapters without the Herdr UI mod. Run `/reload` in Pi; restart Claude Code, Codex, or Antigravity CLI after installing. Approve Codex's new hooks if prompted.
 
-The installer backs up changed files and preserves Claude's existing status line. To keep the panel beside your terminal, follow the [sidebar setup](docs/guide.md#sidebar).
+The installer backs up changed files and preserves existing status lines. To keep the panel beside your terminal, follow the [sidebar setup](docs/guide.md#sidebar).
 
 ## Supported clients
 
@@ -26,6 +26,7 @@ The installer backs up changed files and preserves Claude's existing status line
 | **Pi** | Model, effort and context for any provider. 5h and weekly usage for Codex and Anthropic OAuth subscriptions. |
 | **Claude Code** | Model, effort, context, 5h and weekly usage supplied by its status line. |
 | **Codex CLI** | Session-hook metadata and 5h/weekly limits, plus ChatGPT usage with file-backed OAuth credentials. |
+| **Antigravity CLI (`agy`)** | Model, effort, context, and 5h/weekly quota for the active model family (`gemini-*` or `3p-*`) via its status line. |
 
 Reset credits are Codex-only. Unsupported limits stay hidden; unavailable values show `—`, not zero.
 

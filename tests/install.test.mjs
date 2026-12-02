@@ -9,8 +9,16 @@ import { install } from "../install.mjs";
 async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), "herdr install 'test-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const paths = { home, appHome: join(home, "app"), piDir: join(home, "pi"), claudeDir: join(home, "claude"), codexHome: join(home, "codex") };
-  await mkdir(paths.claudeDir); await mkdir(paths.codexHome);
+  const paths = {
+    home,
+    appHome: join(home, "app"),
+    adapterDir: join(home, "adapters"),
+    piDir: join(home, "pi"),
+    claudeDir: join(home, "claude"),
+    codexHome: join(home, "codex"),
+    agyDir: join(home, "agy"),
+  };
+  await mkdir(paths.claudeDir); await mkdir(paths.codexHome); await mkdir(paths.agyDir);
   return paths;
 }
 const load = path => readFile(path, "utf8").then(JSON.parse);
@@ -83,5 +91,82 @@ test("mod-only installation never changes agent configuration", async t => {
   await access(join(target, "main.js"));
   await assert.rejects(access(join(paths.claudeDir, "settings.json")));
   await assert.rejects(access(join(paths.codexHome, "hooks.json")));
+  await assert.rejects(access(join(paths.agyDir, "settings.json")));
   await assert.rejects(access(join(paths.piDir, "extensions")));
+});
+
+test("AGY install sets stack_with_default, tolerates normalized settings, and preserves custom statusLine", async t => {
+  const paths = await setup(t);
+  const settingsPath = join(paths.agyDir, "settings.json");
+  await writeFile(settingsPath, JSON.stringify({ model: "Orchestrator (Neon)", trustedWorkspaces: ["/repo"] }));
+  await install(["agy"], paths);
+  const after = await load(settingsPath);
+  assert.equal(after.model, "Orchestrator (Neon)");
+  assert.deepEqual(after.trustedWorkspaces, ["/repo"]);
+  assert.equal(after.statusLine.type, "command");
+  assert.equal(after.statusLine.stack_with_default, true);
+  assert.deepEqual(await load(join(paths.agyDir, "herdr-session-details-statusline.json")), {});
+
+  // Simulate agy startup normalization removing default "type": "command".
+  const normalized = { ...after, statusLine: { command: after.statusLine.command, stack_with_default: true } };
+  await writeFile(settingsPath, JSON.stringify(normalized));
+  await install(["agy"], paths);
+  const afterSecond = await load(settingsPath);
+  assert.equal(afterSecond.statusLine.command, after.statusLine.command);
+  assert.equal(afterSecond.statusLine.stack_with_default, true);
+  assert.deepEqual(await load(join(paths.agyDir, "herdr-session-details-statusline.json")), {});
+
+  // Existing custom AGY status line keeps its stdout/stdin and custom flags.
+  const customPaths = await setup(t);
+  const prevStatusLine = { command: `"${process.execPath}" -e "process.stdout.write('AGY-CUSTOM')"`, padding: 1 };
+  await writeFile(join(customPaths.agyDir, "settings.json"), JSON.stringify({ statusLine: prevStatusLine }));
+  await install(["agy"], customPaths);
+  const wrapped = await load(join(customPaths.agyDir, "settings.json"));
+  assert.equal(wrapped.statusLine.padding, 1);
+  assert.equal(wrapped.statusLine.stack_with_default, undefined);
+  assert.deepEqual(await load(join(customPaths.agyDir, "herdr-session-details-statusline.json")), prevStatusLine);
+  const output = await new Promise((resolve, reject) => {
+    const child = exec(wrapped.statusLine.command, { env: { ...process.env, HC_TERMINAL_ID: "" }, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    child.stdin.end("{}");
+  });
+  assert.equal(output, "AGY-CUSTOM");
+});
+
+test("invalid or disabled AGY statusLine is rejected before writing files", async t => {
+  for (const [bad, pattern] of [
+    ['{"statusLine":true}', /Unsupported Antigravity status line/],
+    ['{"statusLine":{"type":"unknown"}}', /Unsupported Antigravity status line/],
+    ['{"statusLine":{"enabled":false,"command":"echo x"}}', /disabled/],
+  ]) {
+    const paths = await setup(t);
+    const settingsPath = join(paths.agyDir, "settings.json");
+    await writeFile(settingsPath, bad);
+    await assert.rejects(install(["agy"], paths), pattern);
+    await assert.rejects(access(join(paths.appHome, "mods/session-details")));
+    assert.equal(await readFile(settingsPath, "utf8"), bad);
+  }
+});
+
+test("adapters-only mode skips appHome UI files and switches cleanly without double-wrapping", async t => {
+  const paths = await setup(t);
+  await assert.rejects(install([], { ...paths, adaptersOnly: true }), /requires at least one client/);
+  const target = await install(["claude", "codex", "agy"], { ...paths, adaptersOnly: true });
+  assert.equal(target, paths.adapterDir);
+  await access(join(target, "integrations/agy.mjs"));
+  await access(join(target, "LICENSE"));
+  await assert.rejects(access(join(target, "main.js")));
+  await assert.rejects(access(paths.appHome));
+
+  // Switching from adapters-only to full install updates commands cleanly without double-wrapping or duplicating Codex hooks.
+  const fullTarget = await install(["claude", "codex", "agy"], paths);
+  assert.equal(fullTarget, join(paths.appHome, "mods/session-details"));
+  const claudeSettings = await load(join(paths.claudeDir, "settings.json"));
+  const agySettings = await load(join(paths.agyDir, "settings.json"));
+  const codexHooksAfter = await load(join(paths.codexHome, "hooks.json"));
+  assert.ok(claudeSettings.statusLine.command.includes("mods/session-details/integrations/claude.mjs"));
+  assert.ok(agySettings.statusLine.command.includes("mods/session-details/integrations/agy.mjs"));
+  assert.deepEqual(await load(join(paths.claudeDir, "herdr-session-details-statusline.json")), {});
+  assert.deepEqual(await load(join(paths.agyDir, "herdr-session-details-statusline.json")), {});
+  assert.equal(codexHooksAfter.hooks.SessionStart.length, 1);
+  assert.ok(codexHooksAfter.hooks.SessionStart[0].hooks[0].command.includes("mods/session-details/integrations/codex.mjs"));
 });
