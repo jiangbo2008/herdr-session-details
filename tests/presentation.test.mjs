@@ -173,12 +173,13 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
   const origNow = Date.now;
   Date.now = () => new Date(2026, 9, 31, 15, 0).getTime();
   try {
-    value = {
+    const warnValue = {
       version: 2, client: "codex", pid: 123, updatedAt: Date.now(),
       model: { id: "gpt-6.2-sol", name: "gpt-6.2-sol" }, effort: "xhigh", contextPercent: 88,
       capabilities: { session: true, weekly: true, resetCredits: true },
       quota: { fetchedAt: Date.now(), sessionLeft: 12, sessionResetAt: resetAt, weeklyLeft: 64, weeklyResetAt: Date.now() + 5 * 86400000, resetCount: 2 },
     };
+    value = warnValue;
     const warnFooter = footerView.render();
     assert.equal(warnFooter.children.length, 3);
     assert.equal(warnFooter.children[2].children.length, 2);
@@ -189,19 +190,52 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(warnText.includes("88%"));
     assert.ok(warnText.includes("12% → 18:40"));
     assert.ok(warnText.includes("64%"));
-    assert.ok(warnText.includes("left"));
+    assert.ok(warnText.includes("→ nov 5"));
+    assert.ok(!warnText.includes("left"));
+    const wkResetNode = nodes(warnFooter).find(n => n.children.includes("→ nov 5"));
+    assert.deepEqual(wkResetNode.styles.text_color, ["#9"]);
     assert.ok(warnText.includes("2 resets"));
     const resetsNode = nodes(warnFooter).find(n => n.children.includes("2 resets"));
     assert.deepEqual(resetsNode.styles.text_color, ["#6"]);
     const modelNode = nodes(warnFooter).find(n => n.children.includes("gpt-6.2-sol"));
     assert.deepEqual(modelNode.styles.flex_shrink, [1]);
 
+    // Normal 5h keeps 'left', while normal wk shows reset date in dim tone.
+    value = {
+      ...value,
+      contextPercent: 29,
+      quota: { fetchedAt: Date.now(), sessionLeft: 62, sessionResetAt: resetAt, weeklyLeft: 85, weeklyResetAt: Date.now() + 5 * 86400000 },
+    };
+    const normalResetText = text(footerView.render());
+    assert.ok(normalResetText.includes("62%"));
+    assert.ok(normalResetText.includes("left"));
+    assert.ok(!normalResetText.includes("→ 18:40"));
+    assert.ok(normalResetText.includes("85%"));
+    assert.ok(normalResetText.includes("→ nov 5"));
+
+    // Normal wk without weeklyResetAt falls back cleanly to 'left'.
+    value = { ...value, quota: { ...value.quota, weeklyResetAt: null } };
+    const noWkResetText = text(footerView.render());
+    assert.ok(noWkResetText.includes("left"));
+    assert.ok(!noWkResetText.includes("→"));
+
+    // Warning wk displays percentage and reset date inline in blocked color.
+    value = {
+      ...value,
+      quota: { fetchedAt: Date.now(), sessionLeft: 62, sessionResetAt: resetAt, weeklyLeft: 12, weeklyResetAt: Date.now() + 5 * 86400000 },
+    };
+    const wkWarnFooter = footerView.render();
+    assert.ok(text(wkWarnFooter).includes("12% → nov 5"));
+    const wkWarnNode = nodes(wkWarnFooter).find(n => n.children.includes("12% → nov 5"));
+    assert.deepEqual(wkWarnNode.styles.text_color, ["#c"]);
+
     // Missing model name does not inject literal "session details" into the footer.
     value = { ...value, model: null };
     const noModelText = text(footerView.render());
     assert.ok(!noModelText.includes("session details"));
 
-    // Narrow 560px with '2 needs you' degrades to minimal tier without model/left/wk.
+    // Narrow 560px with '2 needs you' degrades to minimal tier without model/left/wk/reset.
+    value = warnValue;
     keyList = [];
     warnFooter.styles.on_size_change[0]({ width: 560 }, { notify() {} });
     const narrowUnbound = text(footerView.render());
@@ -212,6 +246,8 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(narrowText.includes("88%"));
     assert.ok(narrowText.includes("12%"));
     assert.ok(!narrowText.includes("64%"));
+    assert.ok(!narrowText.includes("→ nov 5"));
+    assert.ok(!narrowText.includes("left"));
     assert.ok(!narrowText.includes("2 resets"));
     assert.ok(narrowText.includes("⌘⇧P"));
   } finally {

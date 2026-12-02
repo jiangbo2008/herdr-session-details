@@ -113,9 +113,10 @@ export default class SessionDetails extends View {
       const showSession = Boolean(supported.session) && (tier === "full" || tier === "compact" || tier === "metrics" || lowestKey === "session");
       const showWeekly = Boolean(supported.weekly) && (tier === "full" || tier === "compact" || tier === "metrics" || lowestKey === "weekly");
       const s5ResetStr = showResetTime && s5Warn ? resetLabel(quota?.sessionResetAt, now) : "";
-      const wkResetStr = showResetTime && wkWarn ? resetLabel(quota?.weeklyResetAt, now) : "";
+      const wkResetStr = showResetTime ? resetLabel(quota?.weeklyResetAt, now) : "";
       const s5Suffix = s5ResetStr ? ` → ${s5ResetStr}` : "";
-      const wkSuffix = wkResetStr ? ` → ${wkResetStr}` : "";
+      const wkSuffix = wkWarn && wkResetStr ? ` → ${wkResetStr}` : "";
+      const wkUnit = showLeft ? (wkResetStr ? `→ ${wkResetStr}` : "left") : "";
 
       const unconnKey = !status ? unconnectedClient(terminal, program) : null;
       const footerHelp = space?.machine
@@ -136,7 +137,7 @@ export default class SessionDetails extends View {
             unit: showLeft ? "left" : "", warn: s5Warn, suffix: s5Suffix, tooltip: s5Tooltip, font,
           })))
           .when(showWeekly, m => m.child(this.footerMetric("wk", quota?.weeklyLeft, {
-            unit: showLeft ? "left" : "", warn: wkWarn, suffix: wkSuffix, tooltip: wkTooltip, font,
+            unit: wkUnit, warn: wkWarn, suffix: wkSuffix, tooltip: wkTooltip, font,
           })))
           .when(showResets, m => m.child(div().flex_none().text_size(11.5).text_color(t.muted)
             .tooltip([resetsTooltip, reported].filter(Boolean).join(". "))
