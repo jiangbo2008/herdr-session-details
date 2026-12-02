@@ -3,7 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { focused, panes, terminals, spaces, agents, theme, run, props, shared, window, settings, keys } from "herdr";
 import {
   CTX_WARN, QUOTA_WARN, liveStatus, percent, dateTime, quotaStatus, resetSummary, capabilities,
-  unconnectedClient, clientKey as normalizeClientKey, resetLabel, estimateLeftWidth, footerTier, lowestQuotaKey,
+  unconnectedClient, clientKey as normalizeClientKey, resetLabel, resetCountdown, estimateLeftWidth, footerTier, lowestQuotaKey,
 } from "./status.js";
 
 const CLIENT_HELP = {
@@ -114,9 +114,11 @@ export default class SessionDetails extends View {
       const showWeekly = Boolean(supported.weekly) && (tier === "full" || tier === "compact" || tier === "metrics" || lowestKey === "weekly");
       const s5ResetStr = showResetTime && s5Warn ? resetLabel(quota?.sessionResetAt, now) : "";
       const wkResetStr = showResetTime ? resetLabel(quota?.weeklyResetAt, now) : "";
+      const wkCountStr = wkResetStr ? resetCountdown(quota?.weeklyResetAt, now) : "";
+      const wkResetFull = wkResetStr ? (wkCountStr ? `${wkResetStr} (${wkCountStr})` : wkResetStr) : "";
       const s5Suffix = s5ResetStr ? ` → ${s5ResetStr}` : "";
-      const wkSuffix = wkWarn && wkResetStr ? ` → ${wkResetStr}` : "";
-      const wkUnit = showLeft ? (wkResetStr ? `→ ${wkResetStr}` : "left") : "";
+      const wkSuffix = wkWarn && wkResetFull ? ` → ${wkResetFull}` : "";
+      const wkUnit = showLeft ? (wkResetFull ? `→ ${wkResetFull}` : "left") : "";
 
       const unconnKey = !status ? unconnectedClient(terminal, program) : null;
       const footerHelp = space?.machine

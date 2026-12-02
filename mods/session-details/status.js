@@ -107,6 +107,16 @@ export function resetLabel(time, now = Date.now()) {
   return shortDate(time, now);
 }
 
+export function resetCountdown(time, now = Date.now()) {
+  if (!Number.isFinite(time) || time <= now) return "";
+  const ms = time - now;
+  const hour = 3600 * 1000;
+  const day = 24 * hour;
+  if (ms >= day) return `${Math.round(ms / day)}d`;
+  if (ms >= hour) return `${Math.floor(ms / hour)}h`;
+  return `${Math.max(1, Math.floor(ms / 60000))}m`;
+}
+
 export function estimateLeftWidth({ machine = "This computer", branch = "", agentCount = 0, needsCount = 0 } = {}) {
   const machineShown = String(machine).slice(0, 24);
   const branchShown = String(branch).slice(0, 24);

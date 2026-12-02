@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import {
   liveStatus, percent, dateTime, shortDate, quotaStatus, resetSummary, capabilities,
-  unconnectedClient, clientKey, resetLabel, estimateLeftWidth, footerTier, lowestQuotaKey,
+  unconnectedClient, clientKey, resetLabel, resetCountdown, estimateLeftWidth, footerTier, lowestQuotaKey,
 } from "../mods/session-details/status.js";
 
 const now = new Date(2026, 9, 31, 12).getTime();
@@ -82,7 +82,7 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     "gpui-base": { h_flex: element, v_flex: element },
     "./status.js": {
       CTX_WARN: 85, QUOTA_WARN: 15, liveStatus, percent, dateTime, quotaStatus, resetSummary, capabilities,
-      unconnectedClient, clientKey, resetLabel, estimateLeftWidth, footerTier, lowestQuotaKey,
+      unconnectedClient, clientKey, resetLabel, resetCountdown, estimateLeftWidth, footerTier, lowestQuotaKey,
     },
     herdr: { focused: () => ({ terminal: "t1" }), panes: () => [], spaces: () => (space ? [space] : []),
       agents: () => agentList, keys: () => keyList,
@@ -190,9 +190,9 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(warnText.includes("88%"));
     assert.ok(warnText.includes("12% → 18:40"));
     assert.ok(warnText.includes("64%"));
-    assert.ok(warnText.includes("→ nov 5"));
+    assert.ok(warnText.includes("→ nov 5 (5d)"));
     assert.ok(!warnText.includes("left"));
-    const wkResetNode = nodes(warnFooter).find(n => n.children.includes("→ nov 5"));
+    const wkResetNode = nodes(warnFooter).find(n => n.children.includes("→ nov 5 (5d)"));
     assert.deepEqual(wkResetNode.styles.text_color, ["#9"]);
     assert.ok(warnText.includes("2 resets"));
     const resetsNode = nodes(warnFooter).find(n => n.children.includes("2 resets"));
@@ -200,7 +200,7 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     const modelNode = nodes(warnFooter).find(n => n.children.includes("gpt-6.2-sol"));
     assert.deepEqual(modelNode.styles.flex_shrink, [1]);
 
-    // Normal 5h keeps 'left', while normal wk shows reset date in dim tone.
+    // Normal 5h keeps 'left', while normal wk shows reset date + compact countdown in dim tone.
     value = {
       ...value,
       contextPercent: 29,
@@ -211,7 +211,11 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(normalResetText.includes("left"));
     assert.ok(!normalResetText.includes("→ 18:40"));
     assert.ok(normalResetText.includes("85%"));
-    assert.ok(normalResetText.includes("→ nov 5"));
+    assert.ok(normalResetText.includes("→ nov 5 (5d)"));
+
+    // < 24h weekly reset displays clock time + hour countdown cleanly.
+    value = { ...value, quota: { ...value.quota, weeklyResetAt: Date.now() + 12 * 3600000 } };
+    assert.ok(text(footerView.render()).includes("→ 03:00 (12h)"));
 
     // Normal wk without weeklyResetAt falls back cleanly to 'left'.
     value = { ...value, quota: { ...value.quota, weeklyResetAt: null } };
@@ -219,14 +223,14 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(noWkResetText.includes("left"));
     assert.ok(!noWkResetText.includes("→"));
 
-    // Warning wk displays percentage and reset date inline in blocked color.
+    // Warning wk displays percentage, reset date, and countdown inline in blocked color.
     value = {
       ...value,
       quota: { fetchedAt: Date.now(), sessionLeft: 62, sessionResetAt: resetAt, weeklyLeft: 12, weeklyResetAt: Date.now() + 5 * 86400000 },
     };
     const wkWarnFooter = footerView.render();
-    assert.ok(text(wkWarnFooter).includes("12% → nov 5"));
-    const wkWarnNode = nodes(wkWarnFooter).find(n => n.children.includes("12% → nov 5"));
+    assert.ok(text(wkWarnFooter).includes("12% → nov 5 (5d)"));
+    const wkWarnNode = nodes(wkWarnFooter).find(n => n.children.includes("12% → nov 5 (5d)"));
     assert.deepEqual(wkWarnNode.styles.text_color, ["#c"]);
 
     // Missing model name does not inject literal "session details" into the footer.
@@ -246,7 +250,7 @@ test("panel renders supported 5h values, hides old/unsupported fields and keeps 
     assert.ok(narrowText.includes("88%"));
     assert.ok(narrowText.includes("12%"));
     assert.ok(!narrowText.includes("64%"));
-    assert.ok(!narrowText.includes("→ nov 5"));
+    assert.ok(!narrowText.includes("→ nov 5 (5d)"));
     assert.ok(!narrowText.includes("left"));
     assert.ok(!narrowText.includes("2 resets"));
     assert.ok(narrowText.includes("⌘⇧P"));
@@ -261,6 +265,24 @@ test("footer helpers distinguish reset formatting, AI clients, lowest quota and 
   assert.equal(resetLabel(base + 48 * 3600000, base), "dec 4");
   assert.equal(resetLabel(base - 1000, base), "");
   assert.equal(resetLabel(null, base), "");
+
+  const min = 60 * 1000;
+  const hr = 60 * min;
+  const day = 24 * hr;
+  assert.equal(resetCountdown(base + 30 * 1000, base), "1m");
+  assert.equal(resetCountdown(base + 10 * min, base), "10m");
+  assert.equal(resetCountdown(base + hr - 1000, base), "59m");
+  assert.equal(resetCountdown(base + hr, base), "1h");
+  assert.equal(resetCountdown(base + 12 * hr, base), "12h");
+  assert.equal(resetCountdown(base + day - min, base), "23h");
+  assert.equal(resetCountdown(base + day, base), "1d");
+  assert.equal(resetCountdown(base + 35 * hr + 59 * min, base), "1d");
+  assert.equal(resetCountdown(base + 36 * hr, base), "2d");
+  assert.equal(resetCountdown(base + Math.round(3.2 * day), base), "3d");
+  assert.equal(resetCountdown(base + Math.round(5.8 * day), base), "6d");
+  assert.equal(resetCountdown(base - 1000, base), "");
+  assert.equal(resetCountdown(null, base), "");
+  assert.equal(resetCountdown(NaN, base), "");
 
   assert.equal(unconnectedClient({ state: "live" }, { key: "antigravity" }), "antigravity");
   assert.equal(unconnectedClient({ state: "finished", status: { app: "codex" } }, { key: "codex" }), null);
