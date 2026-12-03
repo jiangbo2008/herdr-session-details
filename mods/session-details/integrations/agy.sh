@@ -7,7 +7,7 @@ input=${input%x}
 # and each Node start costs about a second of CPU, so an input is published only if no newer one
 # arrives within two seconds. The one file per terminal is private and left to the system's temp cleanup.
 if [ -n "$HC_TERMINAL_ID" ]; then
-  latest="${TMPDIR:-/tmp}/herdr-session-details-agy-$HC_TERMINAL_ID"
+  latest="${TMPDIR:-/tmp}/herdr-session-details-agy-$(id -u)-$HC_TERMINAL_ID"
   (umask 077 && printf '%s' "$input" > "$latest.$$") && mv -f "$latest.$$" "$latest"
   {
     sleep 2
