@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { emptyQuota, timestamp } from "./usage.mjs";
-import { forwardStatusline, readInput, publish } from "./terminal.mjs";
+import { readInput, publish } from "./terminal.mjs";
 
 function quotaFamily(model) {
   const id = model?.id ?? "";
@@ -63,17 +62,5 @@ export function agySnapshot(data, now = Date.now()) {
   };
 }
 
-async function update(input) {
-  await publish("agy", agySnapshot(JSON.parse(input)));
-}
-
-if (import.meta.main) {
-  const input = await readInput().catch(() => "");
-  const previous = process.argv[2] === "--previous"
-    ? await readFile(process.argv[3], "utf8").then(JSON.parse).catch(() => null) : null;
-  const [code] = await Promise.all([
-    forwardStatusline(previous?.command, input),
-    update(input).catch(() => {}), // Optional metadata must never break the status line.
-  ]);
-  process.exitCode = code;
-}
+// agy.sh runs this in the background, apart from the status line's output.
+if (import.meta.main) await publish("agy", agySnapshot(JSON.parse(await readInput())));
