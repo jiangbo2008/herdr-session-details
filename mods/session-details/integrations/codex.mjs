@@ -123,6 +123,11 @@ async function main() {
 
 if (import.meta.main) {
   const [, , command, sessionId, pid, requestedAt] = process.argv;
-  if (command === "--refresh-quota") await refreshQuota(sessionId, Number(pid), Number(requestedAt)).catch(() => {});
-  else await main().catch(() => {}); // A display-only hook must not print conversation data or request another turn.
+  if (command === "--refresh-quota") {
+    await refreshQuota(sessionId, Number(pid), Number(requestedAt)).catch(() => {});
+    // A cancelled fetch can keep a connecting socket open after the result is published.
+    process.exit(0);
+  } else {
+    await main().catch(() => {}); // A display-only hook must not print conversation data or request another turn.
+  }
 }
