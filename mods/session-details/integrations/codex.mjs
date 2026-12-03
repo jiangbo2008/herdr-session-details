@@ -92,12 +92,12 @@ function quotaLabel(terminal, sessionId) {
 async function refreshQuota(sessionId, pid, requestedAt) {
   const auth = await subscriptionCredentials();
   const quota = await fetchCodexQuota(auth?.access_token, auth?.account_id, AbortSignal.timeout(5500))
-    .catch(() => ({ ...emptyQuota(), error: "Usage unavailable" }));
+    .catch(() => null);
   const terminal = await getTerminal("codex");
   if (!terminal || terminal.foreground.pid !== pid) return;
   const status = previousStatus(terminal, "codex");
   const request = quotaLabel(terminal, sessionId);
-  if (status?.sessionId !== sessionId || !status.capabilities?.resetCredits || request?.requestedAt !== requestedAt) return;
+  if (status?.sessionId !== sessionId || request?.requestedAt !== requestedAt) return;
   await writeLabels(terminal, { [QUOTA_LABEL]: { ...request, quota } });
 }
 

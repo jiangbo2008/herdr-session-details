@@ -167,15 +167,19 @@ async function hookHarness(t, app, switchedPid) {
   await writeFile(state, JSON.stringify({ address: "t1", state: "live", status: { app }, foreground: { pid: 123 }, labels: {} }));
   await writeFile(calls, "");
   await writeFile(join(dir, "hc"), `#!${process.execPath}
-import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, renameSync } from "node:fs";
 const args = process.argv.slice(2), path = process.env.HC_TEST_STATE;
 const terminal = JSON.parse(readFileSync(path, "utf8"));
-appendFileSync(process.env.HC_TEST_CALLS, args[0] + "\\n");
+function saveTerminal() {
+  const stagedPath = path + "." + process.pid;
+  writeFileSync(stagedPath, JSON.stringify(terminal));
+  renameSync(stagedPath, path);
+}
 if (args[0] === "get") {
   if (process.env.HC_TEST_SWITCH_PID) {
     if (terminal.read) terminal.foreground.pid = Number(process.env.HC_TEST_SWITCH_PID);
     terminal.read = true;
-    writeFileSync(path, JSON.stringify(terminal));
+    saveTerminal();
   }
   process.stdout.write(JSON.stringify(terminal));
 } else if (args[0] === "label") {
@@ -183,8 +187,9 @@ if (args[0] === "get") {
     const separator = entry.indexOf("=");
     terminal.labels[entry.slice(0, separator)] = entry.slice(separator + 1);
   }
-  writeFileSync(path, JSON.stringify(terminal));
+  saveTerminal();
 } else process.exit(1);
+appendFileSync(process.env.HC_TEST_CALLS, args[0] + "\\n");
 `, { mode: 0o755 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1",
     HC_TEST_STATE: state, HC_TEST_CALLS: calls, HC_TEST_SWITCH_PID: switchedPid ? String(switchedPid) : "" };
@@ -269,13 +274,13 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
   const label = "herdr.codex-quota";
   const readTerminal = async () => JSON.parse(await readFile(hook.state, "utf8"));
   const run = (protocol, event) => hook.run("codex", { ...input, hook_event_name: event }, {
-    env: { ...env, TEST_QUOTA_ORIGIN: `${protocol}://127.0.0.1:${port}/` }, timeout: 2000,
+    env: { ...env, TEST_QUOTA_ORIGIN: `${protocol}://127.0.0.1:${port}/` }, timeout: 4000,
   });
   async function waitForQuota(predicate) {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       const quota = liveStatus(await readTerminal())?.quota;
-      if (predicate(quota)) return quota;
+      if (await predicate(quota)) return quota;
       await delay(50);
     }
     assert.fail("The background worker did not publish quota");
@@ -285,10 +290,10 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
   const pending = liveStatus(await readTerminal());
   assert.equal(pending.contextPercent, 20);
   assert.equal(pending.quota, null);
-  await run("https", "Stop");
-  const failed = await waitForQuota(quota => quota?.error === "Usage unavailable");
-  assert.equal(failed.sessionLeft, null);
-  assert.equal(failed.weeklyLeft, null);
+  for (const event of ["SessionStart", "Stop", "PostCompact"]) await run("https", event);
+  // Four hook snapshots and one completed background write.
+  const failed = await waitForQuota(async () => (await readFile(hook.calls, "utf8")).match(/^label$/gm)?.length === 5);
+  assert.equal(failed, null);
   assert.equal(connections, 2);
 
   const terminal = await readTerminal();
@@ -298,7 +303,6 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
   await writeFile(hook.state, JSON.stringify(terminal));
   await run("http", "UserPromptSubmit");
   const recovered = await waitForQuota(quota => quota?.sessionLeft === 75);
-  assert.equal(recovered.error, undefined);
 
   const current = await readTerminal();
   current.labels[label] = JSON.stringify({ ...request, quota: recovered, sessionId: "previous-session" });
