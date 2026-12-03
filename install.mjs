@@ -44,7 +44,8 @@ async function planStatuslineWrap({
   const current = settings.statusLine;
   if (current !== undefined) {
     const isObj = Boolean(current) && typeof current === "object" && !Array.isArray(current);
-    const validType = allowImplicitType ? (current?.type === undefined || current?.type === "command") : current?.type === "command";
+    // agy writes an omitted type back as "".
+    const validType = allowImplicitType ? [undefined, "", "command"].includes(current?.type) : current?.type === "command";
     const validCmd = allowImplicitType ? (current?.command === undefined || typeof current?.command === "string") : typeof current?.command === "string";
     if (!isObj || !validType || !validCmd) throw new Error(`Unsupported ${label} status line; left unchanged`);
     if (current.enabled === false) throw new Error(`${label} status line is disabled; left unchanged`);
@@ -58,7 +59,7 @@ async function planStatuslineWrap({
     writes.push([previousPath, previous]);
   }
   const nextStatusLine = { ...current, command: wrap(previous) };
-  if (!allowImplicitType || current?.type !== undefined) nextStatusLine.type = "command";
+  if (!allowImplicitType || current?.type) nextStatusLine.type = "command";
   if (defaultStackWithDefault && !current?.command) {
     nextStatusLine.stack_with_default = current?.stack_with_default ?? true;
   }
