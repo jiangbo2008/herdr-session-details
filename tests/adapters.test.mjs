@@ -343,7 +343,7 @@ test("AGY status line returns before the adapter starts, keeps the previous comm
   const input = `${JSON.stringify({ model: { id: "gemini-3-pro", display_name: "Neon" }, context_window: { used_percentage: 4 } })}\n\n`;
   const runStatusLine = (...args) => new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = execFile("sh", [statusLine, slowNode, ...args], { env: hook.env }, (error, stdout, stderr) =>
+    const child = execFile("sh", [statusLine, slowNode, ...args], { env: { ...hook.env, TMPDIR: dir } }, (error, stdout, stderr) =>
       error ? reject(error) : resolve({ stdout, stderr, elapsed: Date.now() - started }));
     child.stdin.end(input);
   });
@@ -360,6 +360,23 @@ test("AGY status line returns before the adapter starts, keeps the previous comm
   const label = JSON.parse(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"]);
   assert.equal(label.model.name, "Neon");
   assert.equal(label.contextPercent, 4);
+});
+
+test("AGY publishes only the last of status-line calls that arrive within two seconds", async t => {
+  const hook = await hookHarness(t, "antigravity");
+  const dir = await directory(t);
+  const statusLine = new URL("../mods/session-details/integrations/agy.sh", import.meta.url).pathname;
+  for (const used_percentage of [10, 11, 12]) {
+    await new Promise((resolve, reject) => {
+      const child = execFile("sh", [statusLine, process.execPath], { env: { ...hook.env, TMPDIR: dir } }, error => error ? reject(error) : resolve());
+      child.stdin.end(JSON.stringify({ model: { id: "gemini-3-pro" }, context_window: { used_percentage } }));
+    });
+  }
+  const deadline = Date.now() + 15000;
+  while (!(await readFile(hook.calls, "utf8")).includes("label") && Date.now() < deadline) await delay(50);
+  await delay(2500);
+  assert.equal(await readFile(hook.calls, "utf8"), "get\nlabel\n");
+  assert.equal(JSON.parse(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"]).contextPercent, 12);
 });
 
 test("Claude's final ownership read rejects an unrelated foreground client", async t => {
