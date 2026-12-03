@@ -18,6 +18,14 @@ export const CTX_WARN = 85;
 export const QUOTA_WARN = 15;
 export const AI_PROGRAM_KEYS = ["pi", "claude", "codex", "antigravity"];
 
+function codexQuota(terminal, status) {
+  try {
+    const value = JSON.parse(terminal.labels?.["herdr.codex-quota"]);
+    if (value.pid === status.pid && value.sessionId === status.sessionId) return value.quota ?? status.quota;
+  } catch {}
+  return status.quota;
+}
+
 export function liveStatus(terminal, now = Date.now()) {
   try {
     const value = JSON.parse(terminal?.labels?.["herdr.session-details"] ?? terminal?.labels?.["pi.live-status"] ?? "null");
@@ -28,6 +36,9 @@ export function liveStatus(terminal, now = Date.now()) {
       || terminal?.foreground?.pid !== value.pid || terminal?.state === "finished") return null;
     const app = terminal?.report?.app ?? terminal?.status?.app;
     if (app && !APP_NAMES[client].includes(app)) return null;
+    if (client === "codex" && value.capabilities?.resetCredits) {
+      return { ...value, quota: codexQuota(terminal, value) };
+    }
     return value;
   } catch { return null; }
 }

@@ -1,10 +1,15 @@
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { emptyQuota, fetchCodexQuota, remaining, timestamp } from "./usage.mjs";
-import { readInput, getTerminal, previousStatus, publish } from "./terminal.mjs";
+import { readInput, getTerminal, previousStatus, publish, writeLabel } from "./terminal.mjs";
+
+const QUOTA_LABEL = "herdr.codex-quota";
+const QUOTA_REFRESH_MS = 60000;
 
 export function applyRecord(state, record) {
   const data = record.payload;
@@ -53,7 +58,12 @@ export async function readTranscript(path, sessionId) {
   return state;
 }
 
-export async function codexSnapshot(data, previous, options = {}) {
+async function subscriptionCredentials(codexHome = process.env.CODEX_HOME ?? join(homedir(), ".codex")) {
+  const auth = await readFile(join(codexHome, "auth.json"), "utf8").then(JSON.parse).catch(() => null);
+  if (auth?.tokens?.access_token && (!auth.auth_mode || auth.auth_mode === "chatgpt")) return auth.tokens;
+}
+
+export async function codexSnapshot(data, options = {}) {
   const state = data.transcript_path
     ? await readTranscript(data.transcript_path, data.session_id).catch(() => null) : null;
   const model = typeof data.model === "string" ? data.model : state?.model;
@@ -65,30 +75,59 @@ export async function codexSnapshot(data, previous, options = {}) {
     capabilities: state?.capabilities ?? { session: false, weekly: false, resetCredits: false }, quota: state?.quota ?? null,
   };
   // Never attach a ChatGPT allowance to an API-key or local-model session.
-  if (state?.provider !== "openai") return snapshot;
-  const authPath = join(options.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
-  const auth = await readFile(authPath, "utf8").then(JSON.parse).catch(() => null);
-  const token = auth?.tokens?.access_token;
-  if (!token || (auth.auth_mode && auth.auth_mode !== "chatgpt")) return snapshot;
-  snapshot.capabilities = { session: true, weekly: true, resetCredits: true };
-  if (previous?.sessionId === data.session_id && previous.model?.provider === "openai"
-    && previous.capabilities?.resetCredits && Date.now() - previous.quota?.fetchedAt < 60000) {
-    snapshot.quota = previous.quota;
-  } else {
-    snapshot.quota = await fetchCodexQuota(token, auth.tokens.account_id, AbortSignal.timeout(5500))
-      .catch(() => ({ ...emptyQuota(), ...state?.quota, error: "Usage unavailable" }));
+  if (state?.provider === "openai" && await subscriptionCredentials(options.codexHome)) {
+    snapshot.capabilities = { session: true, weekly: true, resetCredits: true };
   }
   return snapshot;
+}
+
+async function refreshQuota(sessionId, pid, requestedAt) {
+  const auth = await subscriptionCredentials();
+  const quota = await fetchCodexQuota(auth?.access_token, auth?.account_id, AbortSignal.timeout(5500))
+    .catch(() => null);
+  const terminal = await getTerminal("codex");
+  if (!terminal || terminal.foreground.pid !== pid) return;
+  const status = previousStatus(terminal, "codex");
+  if (status?.sessionId !== sessionId || status.quotaRequestedAt !== requestedAt) return;
+  await writeLabel(terminal, QUOTA_LABEL, { pid, sessionId, quota });
 }
 
 async function main() {
   const data = JSON.parse(await readInput());
   const terminal = await getTerminal("codex");
   if (!terminal) return;
-  const snapshot = await codexSnapshot(data, previousStatus(terminal, "codex"));
-  await publish("codex", snapshot, terminal.foreground.pid);
+  const pid = terminal.foreground.pid;
+  const snapshot = await codexSnapshot(data);
+  const { sessionId } = snapshot;
+  let refreshAt;
+  await publish("codex", previous => {
+    if (!snapshot.capabilities.resetCredits) return snapshot;
+    const now = Date.now();
+    if (previous?.sessionId === sessionId && now - previous.quotaRequestedAt < QUOTA_REFRESH_MS) {
+      return { ...snapshot, quotaRequestedAt: previous.quotaRequestedAt };
+    }
+    // Only the hook writes the request time, so an old quota result cannot cancel a newer refresh.
+    refreshAt = now;
+    return { ...snapshot, quotaRequestedAt: refreshAt };
+  }, pid);
+
+  if (refreshAt !== undefined) {
+    // Codex waits for the hook process. The worker must own neither its lifetime nor its pipes.
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--refresh-quota", sessionId, String(pid), String(refreshAt)], {
+      detached: true, stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+  }
 }
 
 if (import.meta.main) {
-  await main().catch(() => {}); // A display-only hook must not block, print conversation data or request another turn.
+  const [, , command, sessionId, pid, requestedAt] = process.argv;
+  if (command === "--refresh-quota") {
+    await refreshQuota(sessionId, Number(pid), Number(requestedAt)).catch(() => {});
+    // A cancelled fetch can keep a connecting socket open after the result is published.
+    process.exit(0);
+  } else {
+    await main().catch(() => {}); // A display-only hook must not print conversation data or request another turn.
+  }
 }
