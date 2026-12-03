@@ -191,7 +191,7 @@ appendFileSync(process.env.HC_TEST_CALLS, args[0] + "\\n");
 `, { mode: 0o755 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1",
     HC_TEST_STATE: state, HC_TEST_CALLS: calls, HC_TEST_SWITCH_PID: switchedPid ? String(switchedPid) : "" };
-  return { state, calls, async run(adapter, input, options = {}) {
+  return { state, calls, env, async run(adapter, input, options = {}) {
     const path = new URL(`../mods/session-details/integrations/${adapter}.mjs`, import.meta.url).pathname;
     await new Promise((resolve, reject) => {
       const child = execFile(process.execPath, [path], { ...options, env: { ...env, ...options.env } }, (error, stdout, stderr) => {
@@ -331,6 +331,37 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
   await waitForQuota(quota => quota?.sessionLeft === 75);
 });
 
+test("AGY status line returns before the adapter starts, keeps the previous command's output, and still publishes", async t => {
+  const hook = await hookHarness(t, "antigravity");
+  const dir = await directory(t);
+  // AGY waits for the command's stdout and stderr to close, as execFile does, and kills it at its deadline.
+  const slowNode = join(dir, "slow-node");
+  await writeFile(slowNode, `#!/bin/sh\nsleep 2\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  const previous = join(dir, "previous.mjs");
+  await writeFile(previous, 'let s=""; for await(const c of process.stdin) s+=c; process.stdout.write(JSON.stringify(s));');
+  const statusLine = new URL("../mods/session-details/integrations/agy.sh", import.meta.url).pathname;
+  const input = `${JSON.stringify({ model: { id: "gemini-3-pro", display_name: "Neon" }, context_window: { used_percentage: 4 } })}\n\n`;
+  const runStatusLine = (...args) => new Promise((resolve, reject) => {
+    const started = Date.now();
+    const child = execFile("sh", [statusLine, slowNode, ...args], { env: hook.env }, (error, stdout, stderr) =>
+      error ? reject(error) : resolve({ stdout, stderr, elapsed: Date.now() - started }));
+    child.stdin.end(input);
+  });
+
+  const quiet = await runStatusLine();
+  assert.deepEqual({ stdout: quiet.stdout, stderr: quiet.stderr }, { stdout: "", stderr: "" });
+  assert.ok(quiet.elapsed < 2000, `status line waited ${quiet.elapsed} ms for the adapter`);
+  const forwarded = await runStatusLine(`"${process.execPath}" "${previous}"`);
+  assert.equal(forwarded.stdout, JSON.stringify(input));
+  assert.ok(forwarded.elapsed < 2000, `status line waited ${forwarded.elapsed} ms for the adapter`);
+
+  const deadline = Date.now() + 15000;
+  while (!(await readFile(hook.calls, "utf8")).includes("label") && Date.now() < deadline) await delay(50);
+  const label = JSON.parse(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"]);
+  assert.equal(label.model.name, "Neon");
+  assert.equal(label.contextPercent, 4);
+});
+
 test("Claude's final ownership read rejects an unrelated foreground client", async t => {
   const hook = await hookHarness(t, "pi");
   await hook.run("claude", { model: { id: "sonnet" } });
@@ -418,7 +449,7 @@ test("AGY maps Gemini, Orchestrator and 3P models to the matching quota bucket a
   assert.equal(idOnlyOrch.quota.sessionLeft, 75);
 });
 
-test("AGY terminal ownership, status validation, dedup and --previous forwarding", async t => {
+test("AGY terminal ownership, status validation and dedup", async t => {
   assert.equal(ownsTerminal({ state: "live", status: { app: "antigravity" }, foreground: { pid: 123 } }, "agy"), true);
   assert.equal(ownsTerminal({ state: "live", status: null, foreground: { pid: 123, argv: ["/usr/local/bin/agy"] } }, "agy"), true);
   assert.equal(ownsTerminal({ state: "live", status: { app: "pi" }, foreground: { pid: 123, argv: ["node", "/pi/cli.js", "--model", "agy"] } }, "agy"), false);
@@ -459,22 +490,6 @@ test("AGY terminal ownership, status validation, dedup and --previous forwarding
   await hook.run("agy", input);
   assert.equal(await readFile(hook.calls, "utf8"), "get\nlabel\nget\nget\nlabel\n");
   assert.equal(JSON.parse(JSON.parse(await readFile(hook.state, "utf8")).labels["herdr.session-details"]).contextPercent, 3);
-
-  const dir = await directory(t);
-  const script = join(dir, "prev-agy.mjs");
-  await writeFile(script, 'let s=""; for await(const c of process.stdin) s+=c; process.stdout.write(JSON.parse(s).model.display_name+" AGY-HUD\\n");');
-  const prev = join(dir, "prev-agy.json");
-  await writeFile(prev, JSON.stringify({ command: `"${process.execPath}" "${script}"` }));
-  const wrapper = new URL("../mods/session-details/integrations/agy.mjs", import.meta.url).pathname;
-  const output = await new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, [wrapper, "--previous", prev], { env: { ...process.env, HC_TERMINAL_ID: "" } }, (error, stdout, stderr) => {
-      if (error) return reject(error);
-      assert.equal(stderr, "");
-      resolve(stdout);
-    });
-    child.stdin.end(JSON.stringify({ model: { display_name: "Neon" } }));
-  });
-  assert.equal(output, "Neon AGY-HUD\n");
 
   const rejected = await hookHarness(t, "pi");
   await rejected.run("agy", input);

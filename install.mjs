@@ -33,7 +33,8 @@ async function save(path, value, stamp) {
 async function planStatuslineWrap({
   settingsPath,
   previousPath,
-  adapterPath,
+  wrapper,
+  wrap,
   label,
   allowImplicitType = false,
   defaultStackWithDefault = false,
@@ -43,23 +44,22 @@ async function planStatuslineWrap({
   const current = settings.statusLine;
   if (current !== undefined) {
     const isObj = Boolean(current) && typeof current === "object" && !Array.isArray(current);
-    const validType = allowImplicitType ? (current?.type === undefined || current?.type === "command") : current?.type === "command";
+    // agy writes an omitted type back as "".
+    const validType = allowImplicitType ? [undefined, "", "command"].includes(current?.type) : current?.type === "command";
     const validCmd = allowImplicitType ? (current?.command === undefined || typeof current?.command === "string") : typeof current?.command === "string";
     if (!isObj || !validType || !validCmd) throw new Error(`Unsupported ${label} status line; left unchanged`);
     if (current.enabled === false) throw new Error(`${label} status line is disabled; left unchanged`);
   }
-  const wrapped = typeof current?.command === "string"
-    && (current.command.includes(quote(adapterPath)) || current.command.includes(quote(previousPath)));
-  if (wrapped) {
+  // Any installed copy of the adapter counts, so switching install targets never wraps it twice.
+  let previous = current ?? {};
+  if (wrapper.test(current?.command ?? "")) {
     if (!await exists(previousPath)) throw new Error(`Original ${label} status line backup is missing; left unchanged`);
+    previous = await jsonFile(previousPath);
   } else {
-    writes.push([previousPath, current ?? {}]);
+    writes.push([previousPath, previous]);
   }
-  const nextStatusLine = {
-    ...current,
-    command: command(process.execPath, adapterPath, "--previous", previousPath),
-  };
-  if (!allowImplicitType || current?.type !== undefined) nextStatusLine.type = "command";
+  const nextStatusLine = { ...current, command: wrap(previous) };
+  if (!allowImplicitType || current?.type) nextStatusLine.type = "command";
   if (defaultStackWithDefault && !current?.command) {
     nextStatusLine.stack_with_default = current?.stack_with_default ?? true;
   }
@@ -105,10 +105,12 @@ export async function install(clients, paths = {}) {
 
   // Validate existing configuration before touching installed code.
   if (clients.includes("claude")) {
+    const previousPath = join(claudeDir, "herdr-session-details-statusline.json");
     await planStatuslineWrap({
       settingsPath: join(claudeDir, "settings.json"),
-      previousPath: join(claudeDir, "herdr-session-details-statusline.json"),
-      adapterPath: join(target, "integrations/claude.mjs"),
+      previousPath,
+      wrapper: /[/\\]integrations[/\\]claude\.mjs['"]/,
+      wrap: () => command(process.execPath, join(target, "integrations/claude.mjs"), "--previous", previousPath),
       label: "Claude",
       writes,
     });
@@ -117,7 +119,8 @@ export async function install(clients, paths = {}) {
     await planStatuslineWrap({
       settingsPath: join(agyDir, "settings.json"),
       previousPath: join(agyDir, "herdr-session-details-statusline.json"),
-      adapterPath: join(target, "integrations/agy.mjs"),
+      wrapper: /[/\\]integrations[/\\]agy\.(?:sh|mjs)['"]/,
+      wrap: previous => command("sh", join(target, "integrations/agy.sh"), process.execPath, ...(previous.command ? [previous.command] : [])),
       label: "Antigravity",
       allowImplicitType: true,
       defaultStackWithDefault: true,
