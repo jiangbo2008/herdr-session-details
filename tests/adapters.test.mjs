@@ -183,10 +183,8 @@ if (args[0] === "get") {
   }
   process.stdout.write(JSON.stringify(terminal));
 } else if (args[0] === "label") {
-  for (const entry of args.slice(2)) {
-    const separator = entry.indexOf("=");
-    terminal.labels[entry.slice(0, separator)] = entry.slice(separator + 1);
-  }
+  const entry = args[2], separator = entry.indexOf("=");
+  terminal.labels[entry.slice(0, separator)] = entry.slice(separator + 1);
   saveTerminal();
 } else process.exit(1);
 appendFileSync(process.env.HC_TEST_CALLS, args[0] + "\\n");
@@ -238,7 +236,9 @@ test("Codex publishes only if the process still owns its session metadata", asyn
 });
 
 test("Codex hooks return before a stalled quota lookup and the panel shows its eventual result", async t => {
-  const server = createServer((request, response) => {
+  const usage = Promise.withResolvers();
+  const server = createServer(async (request, response) => {
+    if (request.url === "/usage") await usage.promise;
     response.setHeader("Content-Type", "application/json");
     response.end(JSON.stringify(request.url === "/usage" ? {
       rate_limit: { primary_window: { limit_window_seconds: 18000, used_percent: 25 } },
@@ -260,7 +260,13 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
     server.close();
   });
 
-  const { dir, path } = await transcript(t);
+  const dir = await directory(t);
+  const path = join(dir, "rollout.jsonl");
+  const entries = records("openai");
+  const limits = entries[3].payload.rate_limits;
+  delete entries[3].payload.rate_limits;
+  const writeTranscript = () => writeFile(path, entries.map(record => JSON.stringify(record)).join("\n") + "\n");
+  await writeTranscript();
   await writeFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: {
     access_token: "test-token", account_id: "test-account",
   } }));
@@ -271,7 +277,7 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
       process.env.TEST_QUOTA_ORIGIN + new URL(url).pathname.split('/').pop(), options);`;
   const env = { CODEX_HOME: dir, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
   const input = { session_id: "session-a", transcript_path: path, model: "model-a" };
-  const label = "herdr.codex-quota";
+  const statusLabel = "herdr.session-details";
   const readTerminal = async () => JSON.parse(await readFile(hook.state, "utf8"));
   const run = (protocol, event) => hook.run("codex", { ...input, hook_event_name: event }, {
     env: { ...env, TEST_QUOTA_ORIGIN: `${protocol}://127.0.0.1:${port}/` }, timeout: 4000,
@@ -296,17 +302,33 @@ test("Codex hooks return before a stalled quota lookup and the panel shows its e
   assert.equal(failed, null);
   assert.equal(connections, 2);
 
+  // A turn can supply usable limits even while the subscription endpoint is unavailable.
+  const reportedAt = Date.now();
+  entries[3].timestamp = new Date(reportedAt).toISOString();
+  for (const window of Object.values(limits)) window.resets_at = reportedAt / 1000 + 3600;
+  entries[3].payload.rate_limits = limits;
+  await writeTranscript();
+  await run("https", "Stop");
+  const fallback = quotaStatus(liveStatus(await readTerminal()));
+  assert.equal(fallback.sessionLeft, 80);
+  assert.equal(fallback.weeklyLeft, 30);
+  assert.equal(fallback.fetchedAt, reportedAt);
+  assert.equal(fallback.resetCount, null);
+
   const terminal = await readTerminal();
-  const request = JSON.parse(terminal.labels[label]);
-  request.requestedAt -= 60000;
-  terminal.labels[label] = JSON.stringify(request);
+  const snapshot = JSON.parse(terminal.labels[statusLabel]);
+  snapshot.quotaRequestedAt -= 60000;
+  terminal.labels[statusLabel] = JSON.stringify(snapshot);
   await writeFile(hook.state, JSON.stringify(terminal));
   await run("http", "UserPromptSubmit");
-  const recovered = await waitForQuota(quota => quota?.sessionLeft === 75);
 
-  const current = await readTerminal();
-  current.labels[label] = JSON.stringify({ ...request, quota: recovered, sessionId: "previous-session" });
-  assert.equal(liveStatus(current).quota, null);
+  // A result from a previous session can arrive while this session's request is running.
+  const refreshing = await readTerminal();
+  refreshing.labels["herdr.codex-quota"] = JSON.stringify({ pid: 123, sessionId: "previous-session", quota: { sessionLeft: 12 } });
+  await writeFile(hook.state, JSON.stringify(refreshing));
+  assert.equal(liveStatus(refreshing).quota.sessionLeft, 80);
+  usage.resolve();
+  await waitForQuota(quota => quota?.sessionLeft === 75);
 });
 
 test("Claude's final ownership read rejects an unrelated foreground client", async t => {

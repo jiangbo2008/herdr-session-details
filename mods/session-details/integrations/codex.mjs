@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyQuota, fetchCodexQuota, remaining, timestamp } from "./usage.mjs";
-import { readInput, getTerminal, previousStatus, publish, writeLabels } from "./terminal.mjs";
+import { readInput, getTerminal, previousStatus, publish, writeLabel } from "./terminal.mjs";
 
 const QUOTA_LABEL = "herdr.codex-quota";
 const QUOTA_REFRESH_MS = 60000;
@@ -77,16 +77,8 @@ export async function codexSnapshot(data, options = {}) {
   // Never attach a ChatGPT allowance to an API-key or local-model session.
   if (state?.provider === "openai" && await subscriptionCredentials(options.codexHome)) {
     snapshot.capabilities = { session: true, weekly: true, resetCredits: true };
-    snapshot.quota = null;
   }
   return snapshot;
-}
-
-function quotaLabel(terminal, sessionId) {
-  try {
-    const value = JSON.parse(terminal.labels?.[QUOTA_LABEL]);
-    if (value.pid === terminal.foreground.pid && value.sessionId === sessionId) return value;
-  } catch {}
 }
 
 async function refreshQuota(sessionId, pid, requestedAt) {
@@ -96,9 +88,8 @@ async function refreshQuota(sessionId, pid, requestedAt) {
   const terminal = await getTerminal("codex");
   if (!terminal || terminal.foreground.pid !== pid) return;
   const status = previousStatus(terminal, "codex");
-  const request = quotaLabel(terminal, sessionId);
-  if (status?.sessionId !== sessionId || request?.requestedAt !== requestedAt) return;
-  await writeLabels(terminal, { [QUOTA_LABEL]: { ...request, quota } });
+  if (status?.sessionId !== sessionId || status.quotaRequestedAt !== requestedAt) return;
+  await writeLabel(terminal, QUOTA_LABEL, { pid, sessionId, quota });
 }
 
 async function main() {
@@ -108,17 +99,21 @@ async function main() {
   const pid = terminal.foreground.pid;
   const snapshot = await codexSnapshot(data);
   const { sessionId } = snapshot;
-  const previous = quotaLabel(terminal, sessionId);
-  const now = Date.now();
-  if (!snapshot.capabilities.resetCredits || now - previous?.requestedAt < QUOTA_REFRESH_MS) {
-    await publish("codex", snapshot, pid);
-    return;
-  }
+  let refreshAt;
+  await publish("codex", previous => {
+    if (!snapshot.capabilities.resetCredits) return snapshot;
+    const now = Date.now();
+    if (previous?.sessionId === sessionId && now - previous.quotaRequestedAt < QUOTA_REFRESH_MS) {
+      return { ...snapshot, quotaRequestedAt: previous.quotaRequestedAt };
+    }
+    // Only the hook writes the request time, so an old quota result cannot cancel a newer refresh.
+    refreshAt = now;
+    return { ...snapshot, quotaRequestedAt: refreshAt };
+  }, pid);
 
-  const request = { pid, sessionId, requestedAt: now, quota: previous?.quota ?? null };
-  if (await publish("codex", snapshot, pid, { [QUOTA_LABEL]: request })) {
+  if (refreshAt !== undefined) {
     // Codex waits for the hook process. The worker must own neither its lifetime nor its pipes.
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--refresh-quota", sessionId, String(pid), String(now)], {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--refresh-quota", sessionId, String(pid), String(refreshAt)], {
       detached: true, stdio: "ignore",
     });
     child.on("error", () => {});

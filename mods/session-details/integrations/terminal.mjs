@@ -62,23 +62,22 @@ export function previousStatus(terminal, client) {
   } catch { return null; }
 }
 
-export async function writeLabels(terminal, labels) {
-  const entries = Object.entries(labels).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
-  await exec("hc", ["label", terminal.address, ...entries], { timeout: 2000 });
+export async function writeLabel(terminal, key, value) {
+  await exec("hc", ["label", terminal.address, `${key}=${JSON.stringify(value)}`], { timeout: 2000 });
 }
 
-export async function publish(client, snapshot, expectedPid, labels = {}) {
+export async function publish(client, snapshot, expectedPid) {
   // Claude/AGY build synchronously before this read; Codex passes its pre-I/O pid to reject process switches.
   const current = await getTerminal(client);
   if (!current || (expectedPid !== undefined && current.foreground.pid !== expectedPid)) return;
-  const value = { ...snapshot, version: 2, client, pid: current.foreground.pid, updatedAt: Date.now() };
   const previous = previousStatus(current, client);
+  const details = typeof snapshot === "function" ? snapshot(previous) : snapshot;
+  const value = { ...details, version: 2, client, pid: current.foreground.pid, updatedAt: Date.now() };
   if (["claude-code", "agy"].includes(client) && previous) {
     // Identical event-driven reports keep their timestamps; they don't need a heartbeat.
     const comparable = { ...value, updatedAt: previous.updatedAt };
     if (comparable.quota && previous.quota) comparable.quota = { ...comparable.quota, fetchedAt: previous.quota.fetchedAt };
     if (isDeepStrictEqual(comparable, previous)) return;
   }
-  await writeLabels(current, { [LABEL]: value, ...labels });
-  return true;
+  await writeLabel(current, LABEL, value);
 }

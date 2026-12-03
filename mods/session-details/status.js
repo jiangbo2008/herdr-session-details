@@ -21,7 +21,7 @@ export const AI_PROGRAM_KEYS = ["pi", "claude", "codex", "antigravity"];
 function codexQuota(terminal, status) {
   try {
     const value = JSON.parse(terminal.labels?.["herdr.codex-quota"]);
-    if (value.pid === status.pid && value.sessionId === status.sessionId) return value.quota;
+    if (value.pid === status.pid && value.sessionId === status.sessionId) return value.quota ?? status.quota;
   } catch {}
   return status.quota;
 }
