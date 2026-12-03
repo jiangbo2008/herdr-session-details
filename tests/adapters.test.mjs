@@ -4,6 +4,9 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { claudeSnapshot } from "../mods/session-details/integrations/claude.mjs";
 import { agySnapshot } from "../mods/session-details/integrations/agy.mjs";
 import { applyRecord, readTranscript, codexSnapshot } from "../mods/session-details/integrations/codex.mjs";
@@ -108,7 +111,7 @@ test("Codex local/API-key sessions do not fetch a ChatGPT subscription", async t
   for (const provider of ["ollama", "openai"]) {
     const { dir, path } = await transcript(t, provider);
     await writeFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
-    const result = await codexSnapshot({ session_id: "session-a", transcript_path: path, model: "model-a" }, null, { codexHome: dir });
+    const result = await codexSnapshot({ session_id: "session-a", transcript_path: path, model: "model-a" }, { codexHome: dir });
     assert.equal(result.contextPercent, 20);
     assert.deepEqual(result.capabilities, { session: true, weekly: true, resetCredits: false });
     assert.equal(result.quota.sessionLeft, 80);
@@ -169,20 +172,26 @@ const args = process.argv.slice(2), path = process.env.HC_TEST_STATE;
 const terminal = JSON.parse(readFileSync(path, "utf8"));
 appendFileSync(process.env.HC_TEST_CALLS, args[0] + "\\n");
 if (args[0] === "get") {
-  if (terminal.read && process.env.HC_TEST_SWITCH_PID) terminal.foreground.pid = Number(process.env.HC_TEST_SWITCH_PID);
-  terminal.read = true;
+  if (process.env.HC_TEST_SWITCH_PID) {
+    if (terminal.read) terminal.foreground.pid = Number(process.env.HC_TEST_SWITCH_PID);
+    terminal.read = true;
+    writeFileSync(path, JSON.stringify(terminal));
+  }
   process.stdout.write(JSON.stringify(terminal));
 } else if (args[0] === "label") {
-  terminal.labels["herdr.session-details"] = args[2].slice("herdr.session-details=".length);
+  for (const entry of args.slice(2)) {
+    const separator = entry.indexOf("=");
+    terminal.labels[entry.slice(0, separator)] = entry.slice(separator + 1);
+  }
+  writeFileSync(path, JSON.stringify(terminal));
 } else process.exit(1);
-writeFileSync(path, JSON.stringify(terminal));
 `, { mode: 0o755 });
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1",
     HC_TEST_STATE: state, HC_TEST_CALLS: calls, HC_TEST_SWITCH_PID: switchedPid ? String(switchedPid) : "" };
-  return { state, calls, async run(adapter, input) {
+  return { state, calls, async run(adapter, input, options = {}) {
     const path = new URL(`../mods/session-details/integrations/${adapter}.mjs`, import.meta.url).pathname;
     await new Promise((resolve, reject) => {
-      const child = execFile(process.execPath, [path], { env }, (error, stdout, stderr) => {
+      const child = execFile(process.execPath, [path], { ...options, env: { ...env, ...options.env } }, (error, stdout, stderr) => {
         if (error) return reject(error);
         try { assert.equal(stdout, ""); assert.equal(stderr, ""); resolve(); } catch (error) { reject(error); }
       });
@@ -221,6 +230,79 @@ test("Codex publishes only if the process still owns its session metadata", asyn
     if (switchedPid) assert.deepEqual(labels, {});
     else assert.equal(JSON.parse(labels["herdr.session-details"]).pid, 123);
   }
+});
+
+test("Codex hooks return before a stalled quota lookup and the panel shows its eventual result", async t => {
+  const server = createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(request.url === "/usage" ? {
+      rate_limit: { primary_window: { limit_window_seconds: 18000, used_percent: 25 } },
+    } : { credits: [] }));
+  });
+  const sockets = new Set();
+  let connections = 0;
+  server.on("connection", socket => {
+    connections++;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  // Hold TLS connections open without a handshake. HTTP serves the recovery response.
+  server.on("clientError", (_error, socket) => socket.pause());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+
+  const { dir, path } = await transcript(t);
+  await writeFile(join(dir, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: {
+    access_token: "test-token", account_id: "test-account",
+  } }));
+  const hook = await hookHarness(t, "codex");
+  const port = server.address().port;
+  const preload = `const request = globalThis.fetch;
+    globalThis.fetch = (url, options) => request(
+      process.env.TEST_QUOTA_ORIGIN + new URL(url).pathname.split('/').pop(), options);`;
+  const env = { CODEX_HOME: dir, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
+  const input = { session_id: "session-a", transcript_path: path, model: "model-a" };
+  const label = "herdr.codex-quota";
+  const readTerminal = async () => JSON.parse(await readFile(hook.state, "utf8"));
+  const run = (protocol, event) => hook.run("codex", { ...input, hook_event_name: event }, {
+    env: { ...env, TEST_QUOTA_ORIGIN: `${protocol}://127.0.0.1:${port}/` }, timeout: 2000,
+  });
+  async function waitForQuota(predicate) {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const quota = liveStatus(await readTerminal())?.quota;
+      if (predicate(quota)) return quota;
+      await delay(50);
+    }
+    assert.fail("The background worker did not publish quota");
+  }
+
+  await run("https", "UserPromptSubmit");
+  const pending = liveStatus(await readTerminal());
+  assert.equal(pending.contextPercent, 20);
+  assert.equal(pending.quota, null);
+  await run("https", "Stop");
+  const failed = await waitForQuota(quota => quota?.error === "Usage unavailable");
+  assert.equal(failed.sessionLeft, null);
+  assert.equal(failed.weeklyLeft, null);
+  assert.equal(connections, 2);
+
+  const terminal = await readTerminal();
+  const request = JSON.parse(terminal.labels[label]);
+  request.requestedAt -= 60000;
+  terminal.labels[label] = JSON.stringify(request);
+  await writeFile(hook.state, JSON.stringify(terminal));
+  await run("http", "UserPromptSubmit");
+  const recovered = await waitForQuota(quota => quota?.sessionLeft === 75);
+  assert.equal(recovered.error, undefined);
+
+  const current = await readTerminal();
+  current.labels[label] = JSON.stringify({ ...request, quota: recovered, sessionId: "previous-session" });
+  assert.equal(liveStatus(current).quota, null);
 });
 
 test("Claude's final ownership read rejects an unrelated foreground client", async t => {

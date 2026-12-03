@@ -62,7 +62,12 @@ export function previousStatus(terminal, client) {
   } catch { return null; }
 }
 
-export async function publish(client, snapshot, expectedPid) {
+export async function writeLabels(terminal, labels) {
+  const entries = Object.entries(labels).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
+  await exec("hc", ["label", terminal.address, ...entries], { timeout: 2000 });
+}
+
+export async function publish(client, snapshot, expectedPid, labels = {}) {
   // Claude/AGY build synchronously before this read; Codex passes its pre-I/O pid to reject process switches.
   const current = await getTerminal(client);
   if (!current || (expectedPid !== undefined && current.foreground.pid !== expectedPid)) return;
@@ -74,5 +79,6 @@ export async function publish(client, snapshot, expectedPid) {
     if (comparable.quota && previous.quota) comparable.quota = { ...comparable.quota, fetchedAt: previous.quota.fetchedAt };
     if (isDeepStrictEqual(comparable, previous)) return;
   }
-  await exec("hc", ["label", current.address, `${LABEL}=${JSON.stringify(value)}`], { timeout: 2000 });
+  await writeLabels(current, { [LABEL]: value, ...labels });
+  return true;
 }
